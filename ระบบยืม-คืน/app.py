@@ -46,8 +46,9 @@ def create_app():
     auth_rate_limiter = SlidingRateLimiter(max_attempts=5, window_seconds=300, lockout_seconds=180)
     
     # -------------------------------------------------------------
-    # DATABASE CONFIGURATION (รองรับทั้ง MySQL และ SQLite)
+    # DATABASE CONFIGURATION (รองรับทั้ง MySQL, DATABASE_URL และ SQLite บน Vercel)
     # -------------------------------------------------------------
+    is_vercel = bool(os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV'))
     DB_TYPE = os.environ.get('DB_TYPE', 'mysql').lower()  # กำหนด 'mysql' หรือ 'sqlite'
     MYSQL_HOST = os.environ.get('MYSQL_HOST', '127.0.0.1')
     MYSQL_PORT = int(os.environ.get('MYSQL_PORT', 3306))
@@ -55,18 +56,48 @@ def create_app():
     MYSQL_PASSWORD = os.environ.get('MYSQL_PASSWORD', '')
     MYSQL_DB = os.environ.get('MYSQL_DB', 'nonghan_borrow_db')
 
+    # บน Vercel จะไม่มีฐานข้อมูล MySQL ในเครื่อง (127.0.0.1) หากไม่ได้ตั้งค่า DATABASE_URL หรือ Remote MySQL Host
+    # ให้สลับมาใช้ SQLite (/tmp/inventory.db) อัตโนมัติเพื่อไม่ให้เกิด 500 FUNCTION_INVOCATION_FAILED
+    if is_vercel and not os.environ.get('DATABASE_URL') and MYSQL_HOST in ('127.0.0.1', 'localhost', ''):
+        DB_TYPE = 'sqlite'
+
     db_path = os.path.join(os.path.dirname(__file__), 'inventory.db')
-    if os.environ.get('VERCEL') and not os.environ.get('DATABASE_URL') and DB_TYPE == 'sqlite':
+    if is_vercel and not os.environ.get('DATABASE_URL') and DB_TYPE == 'sqlite':
         import shutil
-        tmp_db = '/tmp/inventory.db'
+        import tempfile
+        tmp_db = os.path.join(tempfile.gettempdir(), 'inventory.db')
         if not os.path.exists(tmp_db) and os.path.exists(db_path):
             try:
                 shutil.copy2(db_path, tmp_db)
             except Exception:
                 pass
         db_path = tmp_db
+    engine_options = {'pool_pre_ping': True}
+
     if os.environ.get('DATABASE_URL'):
-        app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL')
+        from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+        raw_db_url = os.environ.get('DATABASE_URL', '').strip()
+        if raw_db_url.startswith('postgres://'):
+            raw_db_url = 'postgresql://' + raw_db_url[len('postgres://'):]
+        elif raw_db_url.startswith('mysql://'):
+            raw_db_url = 'mysql+pymysql://' + raw_db_url[len('mysql://'):]
+
+        # Handle Cloud MySQL SSL query params (e.g. Aiven ?ssl-mode=REQUIRED) cleanly for PyMySQL
+        if raw_db_url.startswith('mysql+pymysql://'):
+            parts = urlsplit(raw_db_url)
+            q_params = dict(parse_qsl(parts.query, keep_blank_values=True))
+            ssl_requested = False
+            for ssl_key in ('ssl-mode', 'ssl_mode', 'sslmode', 'ssl'):
+                if ssl_key in q_params:
+                    val = q_params.pop(ssl_key, '').lower()
+                    if val in ('required', 'require', 'verify_ca', 'verify_identity', 'true', '1', ''):
+                        ssl_requested = True
+            q_params.setdefault('charset', 'utf8mb4')
+            raw_db_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(q_params), parts.fragment))
+            if ssl_requested or os.environ.get('MYSQL_SSL', '').lower() == 'true':
+                engine_options['connect_args'] = {'ssl': {}}
+
+        app.config['SQLALCHEMY_DATABASE_URI'] = raw_db_url
     elif DB_TYPE == 'mysql':
         import socket
         mysql_online = False
@@ -83,6 +114,8 @@ def create_app():
                 host=MYSQL_HOST, port=MYSQL_PORT, database=MYSQL_DB,
                 query={'charset': 'utf8mb4'}
             )
+            if os.environ.get('MYSQL_SSL', '').lower() == 'true':
+                engine_options['connect_args'] = {'ssl': {}}
         else:
             raise RuntimeError(f"Cannot connect to MySQL at {MYSQL_HOST}:{MYSQL_PORT}; refusing to use SQLite")
     elif DB_TYPE == 'sqlite':
@@ -90,14 +123,41 @@ def create_app():
     else:
         raise ValueError("DB_TYPE must be 'mysql' or 'sqlite'")
 
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = engine_options
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-    app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
+    if is_vercel:
+        import tempfile
+        vercel_upload = os.path.join(tempfile.gettempdir(), 'uploads')
+        os.makedirs(vercel_upload, exist_ok=True)
+        app.config['UPLOAD_FOLDER'] = vercel_upload
+    else:
+        app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
     app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16 MB max
 
     db.init_app(app)
 
     with app.app_context():
         db.create_all()
+        # Bootstrap default admin & fine rate only when connecting to a brand-new empty DB
+        if User.query.count() == 0:
+            admin_user = User(
+                student_or_citizen_id='ADM-001',
+                first_name='สมชาย',
+                last_name='บริการดี',
+                email='admin@nonghan.ac.th',
+                phone_number='081-234-5678',
+                role='admin',
+                department='งานพัสดุและสินทรัพย์'
+            )
+            admin_user.set_password('admin123')
+            db.session.add(admin_user)
+            if FineRate.query.count() == 0:
+                db.session.add(FineRate(
+                    rate_type='คืนเกินกำหนด (ต่อวัน)',
+                    amount_per_day=100.0,
+                    description='คิดอัตราค่าปรับ 100 บาทต่อวันเมื่อเลยกำหนดเวลาคืน'
+                ))
+            db.session.commit()
 
     # -------------------------------------------------------------
     # SECURITY MIDDLEWARE: CLEAN URL ENFORCEMENT & SQLi GUARD
@@ -2849,7 +2909,5 @@ def create_app():
 
 if __name__ == '__main__':
     app = create_app()
-    with app.app_context():
-        db.create_all()
     print("ระบบยืม-คืนวัสดุและครุภัณฑ์ วิทยาลัยการอาชีพหนองหาน พร้อมทำงานที่ http://127.0.0.1:5000")
     app.run(debug=True, host='0.0.0.0', port=5000)

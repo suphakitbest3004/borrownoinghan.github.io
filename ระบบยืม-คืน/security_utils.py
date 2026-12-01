@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import os
 import re
 import time
+import hashlib
 import secrets
 from collections import defaultdict
 from urllib.parse import urlsplit
@@ -31,6 +34,16 @@ def get_or_create_secret_key(base_dir: str) -> str:
             f.write(new_key)
         return new_key
     except OSError:
+        # On read-only serverless platforms (e.g., Vercel), derive a deterministic key
+        # from platform metadata so multi-instance sessions & CAPTCHAs stay consistent.
+        seed = (
+            os.environ.get('VERCEL_PROJECT_ID')
+            or os.environ.get('VERCEL_GIT_REPO_ID')
+            or os.environ.get('VERCEL_URL')
+            or ''
+        )
+        if seed:
+            return hashlib.sha256(f"nonghan-borrow-vercel:{seed}".encode('utf-8')).hexdigest()
         return secrets.token_hex(32)
 
 
