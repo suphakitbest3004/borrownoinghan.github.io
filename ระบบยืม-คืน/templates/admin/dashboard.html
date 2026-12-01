@@ -1,0 +1,1158 @@
+{% extends "base.html" %}
+
+{% block title %}แดชบอร์ดสรุปสถิติและรายงาน (Dashboard & Reports){% endblock %}
+
+{% block content %}
+<style>
+/* Power BI-Style Analytics Dashboard Layout */
+.bi-topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 0.75rem;
+}
+
+.bi-tabs {
+    display: inline-flex;
+    gap: 0.25rem;
+    background: #f1f5f9;
+    padding: 0.25rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+}
+
+.bi-tab-btn {
+    border: none;
+    background: transparent;
+    padding: 0.45rem 1rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.bi-tab-btn.active {
+    background: #ffffff;
+    color: #ea580c;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+.bi-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 260px;
+    gap: 1rem;
+    align-items: start;
+}
+
+.bi-canvas {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    min-width: 0;
+}
+
+/* Top 6 Crisp KPI Tiles */
+.bi-kpi-row {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.bi-kpi-tile {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 0.85rem 0.65rem;
+    text-align: center;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.bi-kpi-tile:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 14px rgba(15, 23, 42, 0.08);
+}
+
+.bi-kpi-val {
+    font-size: 1.55rem;
+    font-weight: 800;
+    color: var(--text-main);
+    line-height: 1.15;
+    font-family: var(--font-numeric);
+}
+
+.bi-kpi-lbl {
+    font-size: 0.73rem;
+    color: var(--text-muted);
+    margin-top: 0.3rem;
+    font-weight: 500;
+}
+
+/* Stat Group Selector Bar */
+.bi-selector-bar {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 0.65rem 0.9rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
+}
+
+.bi-view-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    align-items: center;
+}
+
+.bi-view-pill {
+    border: 1px solid var(--border);
+    background: #f8fafc;
+    color: var(--text-body);
+    padding: 0.3rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.bi-view-pill:hover {
+    border-color: #f97316;
+    color: #ea580c;
+}
+
+.bi-view-pill.active {
+    background: #fff7ed;
+    border-color: #f97316;
+    color: #c2410c;
+}
+
+/* Chart Grids */
+.bi-row-1 {
+    display: grid;
+    grid-template-columns: 1fr 2.15fr;
+    gap: 0.9rem;
+}
+
+.bi-row-2, .bi-row-3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.25fr;
+    gap: 0.9rem;
+}
+
+.bi-chart-card {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 0.9rem 1rem;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.bi-chart-card.is-hidden {
+    display: none;
+}
+
+.bi-chart-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.6rem;
+    gap: 0.5rem;
+}
+
+.bi-chart-title {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--text-main);
+    margin: 0;
+}
+
+.bi-chart-meta {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    background: #f8fafc;
+    padding: 0.12rem 0.45rem;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    white-space: nowrap;
+}
+
+.bi-chart-wrap {
+    position: relative;
+    height: 225px;
+    width: 100%;
+    flex: 1 1 auto;
+}
+
+/* Treemap Proportional Blocks */
+.bi-treemap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    height: 225px;
+    width: 100%;
+    align-content: stretch;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+}
+
+.bi-treemap-tile {
+    padding: 0.55rem 0.65rem;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+    transition: filter 0.15s ease, transform 0.15s ease;
+    border-radius: 4px;
+    min-width: 90px;
+    min-height: 55px;
+    overflow: hidden;
+}
+
+.bi-treemap-tile:hover {
+    filter: brightness(1.07);
+}
+
+.bi-treemap-name {
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1.25;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    word-break: break-word;
+}
+
+.bi-treemap-val {
+    font-size: 0.85rem;
+    font-weight: 800;
+    font-family: var(--font-numeric);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+/* Right Sidebar Filters Panel */
+.bi-filters-panel {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 0.9rem;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    position: sticky;
+    top: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.bi-filters-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.bi-filters-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-main);
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.bi-filter-box {
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.55rem 0.65rem;
+}
+
+.bi-filter-box label {
+    display: block;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-main);
+    margin-bottom: 0.3rem;
+}
+
+.bi-filter-box .form-control,
+.bi-filter-box .form-select {
+    font-size: 0.78rem;
+    padding: 0.35rem 0.55rem;
+    background: #ffffff;
+}
+
+.bi-checkbox-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-size: 0.75rem;
+}
+
+.bi-checkbox-list label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 500;
+    margin: 0;
+    cursor: pointer;
+    color: var(--text-body);
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1280px) {
+    .bi-kpi-row {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .bi-row-1, .bi-row-2, .bi-row-3 {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+@media (max-width: 992px) {
+    .bi-layout {
+        grid-template-columns: 1fr;
+    }
+    .bi-filters-panel {
+        position: static;
+        order: -1;
+    }
+}
+
+@media (max-width: 640px) {
+    .bi-kpi-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .bi-row-1, .bi-row-2, .bi-row-3 {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
+
+<!-- Header + Top Switcher Tabs -->
+<div class="page-header" style="margin-bottom: 0.85rem;">
+    <div>
+        <h1 class="page-title">
+            <span>📊</span> แดชบอร์ดสรุปสถิติและรายงาน (Dashboard & Reports)
+        </h1>
+        <p class="page-subtitle">วิเคราะห์ข้อมูลการยืม-คืน สัดส่วนตามแผนกวิชา หมวดหมู่พัสดุ และออกรายงานทางการแบบเรียลไทม์</p>
+    </div>
+    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+        <a href="{{ url_for('report_borrow_return') }}" class="btn btn-primary btn-sm">📑 รายงานการยืม-คืน</a>
+        <a href="{{ url_for('report_monthly') }}" class="btn btn-secondary btn-sm">📅 รายงานรายเดือน</a>
+        <a href="{{ url_for('report_equipment_register') }}" class="btn btn-secondary btn-sm">📜 ทะเบียนครุภัณฑ์</a>
+    </div>
+</div>
+
+<div class="bi-topbar">
+    <div class="bi-tabs" role="tablist">
+        <button type="button" class="bi-tab-btn active" id="tabBtnAnalytics" onclick="switchDashboardTab('analytics')">
+            <span>📊</span> แดชบอร์ดกราฟสถิติ
+        </button>
+        <button type="button" class="bi-tab-btn" id="tabBtnReports" onclick="switchDashboardTab('reports')">
+            <span>🖨️</span> รายงาน & ออกเอกสาร
+        </button>
+    </div>
+
+    <div style="font-size: 0.78rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.4rem;">
+        <span id="analyticsSyncBadge" class="badge badge-info" style="font-size: 0.72rem;">อัปเดตข้อมูลเรียลไทม์</span>
+    </div>
+</div>
+
+<!-- ===================================================================== -->
+<!-- TAB 1: POWER BI-STYLE INTERACTIVE ANALYTICS DASHBOARD                 -->
+<!-- ===================================================================== -->
+<div id="tabAnalyticsPane">
+    <div class="bi-layout">
+        <!-- Main Analytics Canvas -->
+        <div class="bi-canvas">
+            <!-- Top 6 KPI Summary Cards -->
+            <div class="bi-kpi-row">
+                <div class="bi-kpi-tile">
+                    <div class="bi-kpi-val" id="kpiTotalBorrows">{{ active_borrows_count }}</div>
+                    <div class="bi-kpi-lbl">ยอดการยืม (ตามตัวกรอง)</div>
+                </div>
+                <div class="bi-kpi-tile">
+                    <div class="bi-kpi-val" style="color: #16a34a;" id="kpiAvailQty">{{ total_available_qty }}</div>
+                    <div class="bi-kpi-lbl">ชิ้นคงเหลือพร้อมยืม</div>
+                </div>
+                <div class="bi-kpi-tile">
+                    <div class="bi-kpi-val" style="color: #ea580c;" id="kpiReturnRate">0%</div>
+                    <div class="bi-kpi-lbl">สัดส่วนคืนเรียบร้อย</div>
+                </div>
+                <div class="bi-kpi-tile">
+                    <div class="bi-kpi-val" style="color: #2563eb;" id="kpiActiveCount">{{ active_borrows_count }}</div>
+                    <div class="bi-kpi-lbl">กำลังถูกยืมอยู่</div>
+                </div>
+                <div class="bi-kpi-tile">
+                    <div class="bi-kpi-val" style="color: #dc2626;" id="kpiOverdueCount">{{ overdue_count }}</div>
+                    <div class="bi-kpi-lbl">เกินกำหนดคืน</div>
+                </div>
+                <div class="bi-kpi-tile">
+                    <div class="bi-kpi-val" style="color: #059669;" id="kpiFinesRevenue">{{ total_fines_revenue|round(0)|int }} ฿</div>
+                    <div class="bi-kpi-lbl">ค่าปรับที่จัดเก็บได้</div>
+                </div>
+            </div>
+
+            <!-- Interactive Chart / Summary View Selector -->
+            <div class="bi-selector-bar">
+                <div style="font-size: 0.8rem; font-weight: 700; color: var(--text-main); display: flex; align-items: center; gap: 0.4rem;">
+                    <span>📈</span> เลือกดูสถิติ / สรุปแบบกราฟ:
+                </div>
+                <div class="bi-view-pills" id="viewModePills">
+                    <button type="button" class="bi-view-pill active" data-view="all" onclick="setChartViewMode('all', this)">ทั้งหมด (8 กราฟ)</button>
+                    <button type="button" class="bi-view-pill" data-view="monthly" onclick="setChartViewMode('monthly', this)">📅 รายเดือน & สถานะ</button>
+                    <button type="button" class="bi-view-pill" data-view="department" onclick="setChartViewMode('department', this)">🏢 แผนกวิชา & ผู้ใช้</button>
+                    <button type="button" class="bi-view-pill" data-view="equipment" onclick="setChartViewMode('equipment', this)">🛠️ พัสดุ & หมวดหมู่</button>
+                    <button type="button" class="bi-view-pill" data-view="workflow" onclick="setChartViewMode('workflow', this)">📋 คำขอ & ค่าปรับ/ปัญหา</button>
+                </div>
+            </div>
+
+            <!-- Row 1: Status Pie + Monthly Grouped Bar Chart -->
+            <div class="bi-row-1" id="biRow1">
+                <div class="bi-chart-card" data-group="monthly">
+                    <div class="bi-chart-header">
+                        <h3 class="bi-chart-title">สัดส่วนสถานะการยืม-คืน</h3>
+                        <span class="bi-chart-meta">Pie</span>
+                    </div>
+                    <div class="bi-chart-wrap">
+                        <canvas id="chartStatusPie"></canvas>
+                    </div>
+                </div>
+
+                <div class="bi-chart-card" data-group="monthly">
+                    <div class="bi-chart-header">
+                        <h3 class="bi-chart-title">สถิติการยืม - การคืน รายเดือน (ม.ค. - ธ.ค.)</h3>
+                        <span class="bi-chart-meta" id="monthlyYearTag">รายเดือน</span>
+                    </div>
+                    <div class="bi-chart-wrap">
+                        <canvas id="chartMonthlyBar"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Row 2: Role Doughnut + Category Horizontal Bar + Department Treemap -->
+            <div class="bi-row-2" id="biRow2">
+                <div class="bi-chart-card" data-group="department">
+                    <div class="bi-chart-header">
+                        <h3 class="bi-chart-title">สัดส่วนตามประเภทผู้ใช้งาน</h3>
+                        <span class="bi-chart-meta">Doughnut</span>
+                    </div>
+                    <div class="bi-chart-wrap">
+                        <canvas id="chartRoleDoughnut"></canvas>
+                    </div>
+                </div>
+
+                <div class="bi-chart-card" data-group="equipment">
+                    <div class="bi-chart-header">
+                        <h3 class="bi-chart-title">ยอดการยืมตามหมวดหมู่พัสดุ</h3>
+                        <span class="bi-chart-meta">Bar</span>
+                    </div>
+                    <div class="bi-chart-wrap">
+                        <canvas id="chartCategoryBar"></canvas>
+                    </div>
+                </div>
+
+                <div class="bi-chart-card" data-group="department">
+                    <div class="bi-chart-header">
+                        <h3 class="bi-chart-title">สัดส่วนแยกตามสาขา / แผนกวิชา</h3>
+                        <span class="bi-chart-meta">Treemap (คลิกเพื่อกรอง)</span>
+                    </div>
+                    <div class="bi-treemap" id="deptTreemap"></div>
+                </div>
+            </div>
+
+            <!-- Row 3: Inventory Pie + Workflow Diverging Funnel + Top Equipment Bar -->
+            <div class="bi-row-3" id="biRow3">
+                <div class="bi-chart-card" data-group="equipment">
+                    <div class="bi-chart-header">
+                        <h3 class="bi-chart-title">สถานะคลังพัสดุและครุภัณฑ์</h3>
+                        <span class="bi-chart-meta">Pie</span>
+                    </div>
+                    <div class="bi-chart-wrap">
+                        <canvas id="chartInventoryPie"></canvas>
+                    </div>
+                </div>
+
+                <div class="bi-chart-card" data-group="workflow">
+                    <div class="bi-chart-header">
+                        <h3 class="bi-chart-title">สรุปขั้นตอนคำขอและรับคืน</h3>
+                        <span class="bi-chart-meta">Funnel</span>
+                    </div>
+                    <div class="bi-chart-wrap">
+                        <canvas id="chartWorkflowFunnel"></canvas>
+                    </div>
+                </div>
+
+                <div class="bi-chart-card" data-group="equipment workflow">
+                    <div class="bi-chart-header">
+                        <h3 class="bi-chart-title">อุปกรณ์ที่ถูกยืมสูงสุด (Top Items)</h3>
+                        <span class="bi-chart-meta">Ranking</span>
+                    </div>
+                    <div class="bi-chart-wrap">
+                        <canvas id="chartTopEquipment"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Sidebar: Interactive Filters Panel (Like Power BI Filters Pane) -->
+        <aside class="bi-filters-panel" aria-label="ตัวกรองสถิติและกราฟ">
+            <div class="bi-filters-head">
+                <div class="bi-filters-title">
+                    <span>🌪️</span> Filters
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" style="padding: 0.2rem 0.55rem; font-size: 0.72rem;" onclick="resetAnalyticsFilters()">
+                    ↺ ล้างทั้งหมด
+                </button>
+            </div>
+
+            <!-- Search Box -->
+            <div class="bi-filter-box">
+                <label for="filterSearch">🔍 ค้นหาคำ / อุปกรณ์ / ผู้ยืม</label>
+                <input type="text" id="filterSearch" class="form-control" placeholder="Search ชื่ออุปกรณ์, ผู้ยืม..." oninput="debouncedLoadAnalytics()">
+            </div>
+
+            <!-- Year Filter -->
+            <div class="bi-filter-box">
+                <label for="filterYear">📅 ปี พ.ศ. (Year)</label>
+                <select id="filterYear" class="form-select" onchange="loadDashboardAnalytics()">
+                    <option value="all">ทั้งหมด (All Years)</option>
+                    {% for y in years %}
+                        <option value="{{ y }}" {% if y == current_year %}selected{% endif %}>พ.ศ. {{ y + 543 }} ({{ y }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Department / Branch Filter -->
+            <div class="bi-filter-box">
+                <label for="filterDepartment">🏢 สาขา / แผนกวิชา (Department)</label>
+                <select id="filterDepartment" class="form-select" onchange="loadDashboardAnalytics()">
+                    <option value="all">ทุกสาขาวิชา (All)</option>
+                    {% for dept in departments %}
+                        <option value="{{ dept }}">{{ dept }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Category Filter -->
+            <div class="bi-filter-box">
+                <label for="filterCategory">🏷️ หมวดหมู่พัสดุ (Category)</label>
+                <select id="filterCategory" class="form-select" onchange="loadDashboardAnalytics()">
+                    <option value="">ทุกหมวดหมู่ (All)</option>
+                    {% for cat in categories %}
+                        <option value="{{ cat.category_id }}">{{ cat.category_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Location Filter -->
+            <div class="bi-filter-box">
+                <label for="filterLocation">📍 สถานที่จัดเก็บ (Location)</label>
+                <select id="filterLocation" class="form-select" onchange="loadDashboardAnalytics()">
+                    <option value="">ทุกสถานที่ (All)</option>
+                    {% for loc in locations %}
+                        <option value="{{ loc.location_id }}">{{ loc.location_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- User Role Filter -->
+            <div class="bi-filter-box">
+                <label for="filterRole">👥 ประเภทผู้ใช้ (User Type)</label>
+                <select id="filterRole" class="form-select" onchange="loadDashboardAnalytics()">
+                    <option value="all">ทุกประเภท (All)</option>
+                    <option value="student">นักเรียน/นักศึกษา</option>
+                    <option value="teacher">อาจารย์/ครูผู้สอน</option>
+                    <option value="staff">เจ้าหน้าที่พัสดุ</option>
+                    <option value="admin">ผู้ดูแลระบบ</option>
+                </select>
+            </div>
+
+            <!-- Status Filter -->
+            <div class="bi-filter-box">
+                <label for="filterStatus">📌 สถานะการยืม (Status)</label>
+                <select id="filterStatus" class="form-select" onchange="loadDashboardAnalytics()">
+                    <option value="all">ทุกสถานะ (All)</option>
+                    <option value="borrowed">กำลังถูกยืม</option>
+                    <option value="returned">คืนเรียบร้อยแล้ว</option>
+                    <option value="overdue">เกินกำหนดคืน</option>
+                </select>
+            </div>
+
+            <!-- Custom Chart Visibility Toggles -->
+            <div class="bi-filter-box">
+                <label>☑️ เลือกแสดงกราฟรายตัว</label>
+                <div class="bi-checkbox-list">
+                    <label><input type="checkbox" checked onchange="toggleSingleChart('chartStatusPie', this.checked)"> สถานะการยืม-คืน</label>
+                    <label><input type="checkbox" checked onchange="toggleSingleChart('chartMonthlyBar', this.checked)"> ยอดยืม-คืน รายเดือน</label>
+                    <label><input type="checkbox" checked onchange="toggleSingleChart('chartRoleDoughnut', this.checked)"> ประเภทผู้ใช้งาน</label>
+                    <label><input type="checkbox" checked onchange="toggleSingleChart('chartCategoryBar', this.checked)"> ยอดยืมตามหมวดหมู่</label>
+                    <label><input type="checkbox" checked onchange="toggleSingleChart('deptTreemap', this.checked)"> แยกตามสาขา (Treemap)</label>
+                    <label><input type="checkbox" checked onchange="toggleSingleChart('chartInventoryPie', this.checked)"> สถานะคลังพัสดุ</label>
+                    <label><input type="checkbox" checked onchange="toggleSingleChart('chartWorkflowFunnel', this.checked)"> ขั้นตอนคำขอ & คืน</label>
+                    <label><input type="checkbox" checked onchange="toggleSingleChart('chartTopEquipment', this.checked)"> อุปกรณ์ยอดนิยม</label>
+                </div>
+            </div>
+        </aside>
+    </div>
+</div>
+
+<!-- ===================================================================== -->
+<!-- TAB 2: REPORTS, QUICK PRINT & SUMMARY TABLES                          -->
+<!-- ===================================================================== -->
+<div id="tabReportsPane" style="display: none;">
+    <!-- Quick Actions: Print Documents -->
+    <div class="card" style="margin-bottom: 2rem;">
+        <div class="card-header">
+            <h3 class="card-title"><span>🖨️</span> ออกเอกสาร & พิมพ์รายงาน (Quick Print)</h3>
+        </div>
+        <div class="card-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem;">
+                <a href="{{ url_for('report_borrow_return') }}" class="card" style="text-decoration: none; padding: 1.25rem; display: flex; gap: 0.85rem; align-items: center; border-left: 4px solid var(--accent-blue);">
+                    <div style="font-size: 2rem; line-height: 1;">📋</div>
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">รายงานการยืม-การคืน</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted);">ระบุสาขา/แผนกวิชา + วัน/เดือน/ปี</div>
+                    </div>
+                </a>
+                <a href="{{ url_for('report_monthly') }}" class="card" style="text-decoration: none; padding: 1.25rem; display: flex; gap: 0.85rem; align-items: center;">
+                    <div style="font-size: 2rem; line-height: 1;">📅</div>
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">รายงานสรุปรายเดือน</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted);">ตารางยืม-คืน + ค่าปรับ + ช่องเซ็นชื่อ</div>
+                    </div>
+                </a>
+                <a href="{{ url_for('report_equipment_register') }}" class="card" style="text-decoration: none; padding: 1.25rem; display: flex; gap: 0.85rem; align-items: center;">
+                    <div style="font-size: 2rem; line-height: 1;">📜</div>
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">ทะเบียนครุภัณฑ์</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted);">รายการครุภัณฑ์ทั้งหมด + สถานะ</div>
+                    </div>
+                </a>
+                <a href="{{ url_for('purchase_orders_list') }}" class="card" style="text-decoration: none; padding: 1.25rem; display: flex; gap: 0.85rem; align-items: center;">
+                    <div style="font-size: 2rem; line-height: 1;">🛒</div>
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">การสั่งซื้อพัสดุ/ครุภัณฑ์</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted);">สร้างใบสั่งซื้อ + ดูประวัติ + ข้อมูลบริษัท</div>
+                    </div>
+                </a>
+                <a href="{{ url_for('admin_requests', status='approved') }}" class="card" style="text-decoration: none; padding: 1.25rem; display: flex; gap: 0.85rem; align-items: center;">
+                    <div style="font-size: 2rem; line-height: 1;">📄</div>
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">ใบอนุญาตยืม</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted);">พิมพ์จากหน้าคำขออนุมัติ</div>
+                    </div>
+                </a>
+                <a href="{{ url_for('admin_returns') }}" class="card" style="text-decoration: none; padding: 1.25rem; display: flex; gap: 0.85rem; align-items: center;">
+                    <div style="font-size: 2rem; line-height: 1;">📥</div>
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">ใบรับคืนวัสดุ</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted);">พิมพ์จากหน้าบันทึกรับคืน</div>
+                    </div>
+                </a>
+                <a href="{{ url_for('admin_fines') }}" class="card" style="text-decoration: none; padding: 1.25rem; display: flex; gap: 0.85rem; align-items: center;">
+                    <div style="font-size: 2rem; line-height: 1;">🧾</div>
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">ใบเสร็จค่าปรับ</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted);">พิมพ์จากทะเบียนค่าปรับ</div>
+                    </div>
+                </a>
+                <a href="{{ url_for('admin_issues') }}" class="card" style="text-decoration: none; padding: 1.25rem; display: flex; gap: 0.85rem; align-items: center; border-left: 4px solid #f59e0b;">
+                    <div style="font-size: 2rem; line-height: 1;">💬</div>
+                    <div>
+                        <div style="font-weight: 700; font-size: 0.9rem; color: var(--text-main);">การตอบกลับปัญหาที่ผู้ใช้งานรายงานมา</div>
+                        <div style="font-size: 0.72rem; color: var(--text-muted);">
+                            {% if pending_issues_count > 0 %}
+                                <span style="color: var(--danger); font-weight: 600;">รอดำเนินการ {{ pending_issues_count }} เรื่อง</span>
+                            {% else %}
+                                ตรวจสอบและตอบกลับปัญหาผู้ใช้
+                            {% endif %}
+                        </div>
+                    </div>
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Category Inventory Breakdown -->
+    <div class="card" style="margin-bottom: 2rem;">
+        <div class="card-header">
+            <h3 class="card-title"><span>🏷️</span> สรุปยอดคลังพัสดุจำแนกตามหมวดหมู่</h3>
+            <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
+                <a href="{{ url_for('admin_categories') }}" class="btn btn-secondary btn-sm">🏷️ จัดการหมวดหมู่</a>
+                <a href="{{ url_for('admin_locations') }}" class="btn btn-secondary btn-sm">📍 จัดการสถานที่จัดเก็บ</a>
+            </div>
+        </div>
+        <div class="card-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem;">
+                {% for cat in categories %}
+                    <div style="background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1rem;">
+                        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
+                            <div style="font-weight: 700; font-size: 0.95rem;">{{ cat.category_name }}</div>
+                            <span class="badge {% if cat.type == 'durable_goods' %}badge-primary{% else %}badge-info{% endif %}" style="font-size: 0.65rem;">{{ cat.type_display }}</span>
+                        </div>
+                        <div style="display: flex; justify-content: space-between; font-size: 0.85rem; margin-top: 0.5rem;">
+                            <span style="color: var(--text-muted);">จำนวนรายการ:</span>
+                            <strong>{{ cat.equipment_list|length }} รายการ</strong>
+                        </div>
+                        {% set total_qty = namespace(v=0) %}{% set avail_qty = namespace(v=0) %}
+                        {% for eq in cat.equipment_list %}{% set total_qty.v = total_qty.v + eq.total_quantity %}{% set avail_qty.v = avail_qty.v + eq.available_quantity %}{% endfor %}
+                        <div style="display: flex; justify-content: space-between; font-size: 0.82rem; margin-top: 0.25rem;">
+                            <span style="color: var(--text-muted);">คงเหลือ/ทั้งหมด:</span>
+                            <strong style="color: {% if avail_qty.v == 0 %}var(--danger){% elif avail_qty.v < total_qty.v %}#92400e{% else %}var(--success){% endif %};">{{ avail_qty.v }}/{{ total_qty.v }} ชิ้น</strong>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1.5rem;">
+        <!-- Recent Requests -->
+        <div class="card">
+            <div class="card-header">
+                <h3 class="card-title"><span>📝</span> คำขอยืมล่าสุด</h3>
+                <a href="{{ url_for('admin_requests') }}" class="btn btn-secondary btn-sm">ดูทั้งหมด</a>
+            </div>
+            <div class="card-body" style="padding: 0;">
+                {% if recent_requests %}
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead><tr><th>ผู้ยืม</th><th>อุปกรณ์</th><th>สถานะ</th></tr></thead>
+                            <tbody>
+                                {% for r in recent_requests %}
+                                    <tr>
+                                        <td>
+                                            <div style="font-weight: 600;">{{ r.user.full_name }}</div>
+                                            <div style="font-size: 0.7rem; color: var(--text-muted);">{{ r.request_date.strftime('%d/%m/%Y') }}</div>
+                                        </td>
+                                        <td>{{ r.equipment.name }} ({{ r.quantity }} ชิ้น)</td>
+                                        <td>
+                                            <span class="badge {{ r.status_badge_class }}">{{ r.status_display }}</span>
+                                            {% if r.status == 'approved' and r.borrowing %}
+                                            <div style="margin-top: 0.2rem;">
+                                                <a href="{{ url_for('borrow_permit', borrow_id=r.borrowing.borrow_id) }}" target="_blank" style="font-size: 0.68rem; color: var(--text-muted); text-decoration: underline;">🖨️ ใบอนุญาต</a>
+                                            </div>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div style="padding: 2rem; text-align: center; color: var(--text-muted);">ไม่มีคำขอยืมล่าสุด</div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Recent Borrowings -->
+        <div class="card">
+            <div class="card-header">
+                <h3 class="card-title"><span>📦</span> รายการยืมล่าสุด</h3>
+                <a href="{{ url_for('admin_returns') }}" class="btn btn-secondary btn-sm">จัดการคืน</a>
+            </div>
+            <div class="card-body" style="padding: 0;">
+                {% if recent_borrowings %}
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead><tr><th>ผู้ยืม</th><th>อุปกรณ์</th><th>กำหนดส่งคืน</th><th>สถานะ</th></tr></thead>
+                            <tbody>
+                                {% for b in recent_borrowings %}
+                                    <tr>
+                                        <td style="font-weight: 600;">{{ b.user.full_name }}</td>
+                                        <td>{{ b.equipment.name }}</td>
+                                        <td style="font-size: 0.85rem; {% if b.is_overdue %}color: var(--danger); font-weight:600;{% endif %}">
+                                            {{ b.due_date.strftime('%d/%m/%Y') }}
+                                            {% if b.is_overdue %}<div style="font-size:0.68rem;">🔴 เกินกำหนด</div>{% endif %}
+                                        </td>
+                                        <td>
+                                            <span class="badge {{ b.status_badge_class }}">{{ b.status_display }}</span>
+                                            {% if b.return_record %}
+                                            <div style="margin-top: 0.2rem;">
+                                                <a href="{{ url_for('return_form_print', return_id=b.return_record.return_id) }}" target="_blank" style="font-size: 0.68rem; color: var(--text-muted); text-decoration: underline;">🖨️ ใบรับคืน</a>
+                                            </div>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div style="padding: 2rem; text-align: center; color: var(--text-muted);">ไม่มีรายการยืม</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+const BI_PALETTE = ['#ea580c', '#f59e0b', '#eab308', '#84cc16', '#f97316', '#65a30d', '#fb923c', '#d97706'];
+const ROLE_PALETTE = ['#84cc16', '#eab308', '#ec4899', '#f97316'];
+const chartsRegistry = {};
+let searchDebounceTimer = null;
+
+function switchDashboardTab(tab) {
+    const analyticsPane = document.getElementById('tabAnalyticsPane');
+    const reportsPane = document.getElementById('tabReportsPane');
+    const btnA = document.getElementById('tabBtnAnalytics');
+    const btnR = document.getElementById('tabBtnReports');
+
+    if (tab === 'analytics') {
+        analyticsPane.style.display = 'block';
+        reportsPane.style.display = 'none';
+        btnA.classList.add('active');
+        btnR.classList.remove('active');
+    } else {
+        analyticsPane.style.display = 'none';
+        reportsPane.style.display = 'block';
+        btnA.classList.remove('active');
+        btnR.classList.add('active');
+    }
+}
+
+function setChartViewMode(viewMode, clickedBtn) {
+    document.querySelectorAll('#viewModePills .bi-view-pill').forEach(btn => btn.classList.remove('active'));
+    if (clickedBtn) clickedBtn.classList.add('active');
+
+    document.querySelectorAll('.bi-chart-card').forEach(card => {
+        const groups = (card.getAttribute('data-group') || '').split(' ');
+        if (viewMode === 'all' || groups.includes(viewMode)) {
+            card.classList.remove('is-hidden');
+        } else {
+            card.classList.add('is-hidden');
+        }
+    });
+
+    // Update row grid responsiveness if some cards are hidden
+    ['biRow1', 'biRow2', 'biRow3'].forEach(rowId => {
+        const row = document.getElementById(rowId);
+        if (!row) return;
+        const visibleCount = Array.from(row.children).filter(c => !c.classList.contains('is-hidden')).length;
+        row.style.display = visibleCount > 0 ? '' : 'none';
+    });
+}
+
+function toggleSingleChart(canvasOrElId, visible) {
+    const el = document.getElementById(canvasOrElId);
+    if (!el) return;
+    const card = el.closest('.bi-chart-card');
+    if (card) {
+        card.classList.toggle('is-hidden', !visible);
+    }
+}
+
+function debouncedLoadAnalytics() {
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(loadDashboardAnalytics, 260);
+}
+
+function resetAnalyticsFilters() {
+    document.getElementById('filterSearch').value = '';
+    document.getElementById('filterYear').value = 'all';
+    document.getElementById('filterDepartment').value = 'all';
+    document.getElementById('filterCategory').value = '';
+    document.getElementById('filterLocation').value = '';
+    document.getElementById('filterRole').value = 'all';
+    document.getElementById('filterStatus').value = 'all';
+    loadDashboardAnalytics();
+}
+
+function renderTreemap(items) {
+    const container = document.getElementById('deptTreemap');
+    if (!container) return;
+    container.innerHTML = '';
+
+    if (!items || items.length === 0) {
+        container.innerHTML = '<div style="width:100%; display:flex; align-items:center; justify-content:center; color:var(--text-muted); font-size:0.84rem; background:#f8fafc;">ไม่มีข้อมูลการยืมตามสาขาในตัวกรองนี้</div>';
+        return;
+    }
+
+    const total = items.reduce((acc, it) => acc + it.count, 0) || 1;
+    items.forEach((item, idx) => {
+        const tile = document.createElement('div');
+        tile.className = 'bi-treemap-tile';
+        const weight = Math.max(12, Math.round((item.count / total) * 100));
+        tile.style.flex = `${weight} 1 ${Math.max(100, weight * 2)}px`;
+        tile.style.backgroundColor = BI_PALETTE[idx % BI_PALETTE.length];
+        tile.title = `${item.name}: ${item.count} รายการ (${item.pct}%) — คลิกเพื่อกรองตามสาขานี้`;
+
+        tile.innerHTML = `
+            <div class="bi-treemap-name">${item.name}</div>
+            <div class="bi-treemap-val">${item.count} <span style="font-size:0.7rem; font-weight:500;">(${item.pct}%)</span></div>
+        `;
+        tile.addEventListener('click', () => {
+            const deptSelect = document.getElementById('filterDepartment');
+            if (deptSelect) {
+                const optionExists = Array.from(deptSelect.options).some(o => o.value === item.name);
+                if (optionExists) {
+                    deptSelect.value = deptSelect.value === item.name ? 'all' : item.name;
+                    loadDashboardAnalytics();
+                }
+            }
+        });
+        container.appendChild(tile);
+    });
+}
+
+function createOrUpdateChart(id, config) {
+    const canvas = document.getElementById(id);
+    if (!canvas || typeof Chart === 'undefined') return;
+    if (chartsRegistry[id]) {
+        chartsRegistry[id].destroy();
+    }
+    chartsRegistry[id] = new Chart(canvas.getContext('2d'), config);
+}
+
+async function loadDashboardAnalytics() {
+    const badge = document.getElementById('analyticsSyncBadge');
+    if (badge) badge.textContent = 'กำลังประมวลผล...';
+
+    const params = new URLSearchParams({
+        q: document.getElementById('filterSearch')?.value || '',
+        year: document.getElementById('filterYear')?.value || 'all',
+        department: document.getElementById('filterDepartment')?.value || 'all',
+        category_id: document.getElementById('filterCategory')?.value || '',
+        location_id: document.getElementById('filterLocation')?.value || '',
+        role: document.getElementById('filterRole')?.value || 'all',
+        status: document.getElementById('filterStatus')?.value || 'all',
+    });
+
+    try {
+        const res = await fetch(`/api/dashboard/analytics?${params.toString()}`);
+        if (!res.ok) throw new Error('Failed to load analytics');
+        const data = await res.json();
+
+        // Update KPIs
+        document.getElementById('kpiTotalBorrows').textContent = data.kpis.total_borrows.toLocaleString();
+        document.getElementById('kpiAvailQty').textContent = data.kpis.total_avail_qty.toLocaleString();
+        document.getElementById('kpiReturnRate').textContent = `${data.kpis.return_rate}%`;
+        document.getElementById('kpiActiveCount').textContent = data.kpis.active_count.toLocaleString();
+        document.getElementById('kpiOverdueCount').textContent = data.kpis.overdue_count.toLocaleString();
+        document.getElementById('kpiFinesRevenue').textContent = `${Number(data.kpis.fines_revenue).toLocaleString()} ฿`;
+        document.getElementById('monthlyYearTag').textContent = data.chart_year_label || 'รายเดือน';
+
+        if (typeof Chart !== 'undefined') {
+            Chart.defaults.font.family = "'Noto Sans Thai', 'Prompt', sans-serif";
+            Chart.defaults.font.size = 11;
+
+            // 1. Status Pie Chart
+            createOrUpdateChart('chartStatusPie', {
+                type: 'pie',
+                data: {
+                    labels: data.status_pie.labels,
+                    datasets: [{
+                        data: data.status_pie.values,
+                        backgroundColor: ['#f97316', '#facc15', '#ef4444'],
+                        borderWidth: 2,
+                        borderColor: '#ffffff'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'right', labels: { boxWidth: 11, padding: 10 } }
+                    }
+                }
+            });
+
+            // 2. Monthly Grouped Bar Chart (Borrow vs Return)
+            createOrUpdateChart('chartMonthlyBar', {
+                type: 'bar',
+                data: {
+                    labels: data.monthly.labels,
+                    datasets: [
+                        {
+                            label: 'ยอดการยืม (ครั้ง)',
+                            data: data.monthly.borrow,
+                            backgroundColor: '#f97316',
+                            borderRadius: 4
+                        },
+                        {
+                            label: 'ยอดการคืน (ครั้ง)',
+                            data: data.monthly.return,
+                            backgroundColor: '#facc15',
+                            borderRadius: 4
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'top', align: 'start', labels: { boxWidth: 11 } }
+                    },
+                    scales: {
+                        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+
+            // 3. Role Doughnut Chart
+            createOrUpdateChart('chartRoleDoughnut', {
+                type: 'doughnut',
+                data: {
+                    labels: data.role_doughnut.labels,
+                    datasets: [{
+                        data: data.role_doughnut.values,
+                        backgroundColor: ROLE_PALETTE,
+                        borderWidth: 2,
+                        borderColor: '#ffffff'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '56%',
+                    plugins: {
+                        legend: { position: 'right', labels: { boxWidth: 11, padding: 8 } }
+                    }
+                }
+            });
+
+            // 4. Category Horizontal Bar Chart
+            createOrUpdateChart('chartCategoryBar', {
+                type: 'bar',
+                data: {
+                    labels: data.category_bar.labels.length ? data.category_bar.labels : ['ไม่มีข้อมูล'],
+                    datasets: [{
+                        label: 'จำนวนครั้งที่ยืม',
+                        data: data.category_bar.values.length ? data.category_bar.values : [0],
+                        backgroundColor: ['#f97316', '#fb923c', '#f59e0b', '#facc15', '#eab308'],
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } },
+                        y: { grid: { display: false } }
+                    }
+                }
+            });
+
+            // 6. Inventory Pie Chart
+            createOrUpdateChart('chartInventoryPie', {
+                type: 'pie',
+                data: {
+                    labels: data.inventory_pie.labels,
+                    datasets: [{
+                        data: data.inventory_pie.values,
+                        backgroundColor: ['#ea580c', '#fbbf24', '#94a3b8'],
+                        borderWidth: 2,
+                        borderColor: '#ffffff'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'right', labels: { boxWidth: 11, padding: 8 } }
+                    }
+                }
+            });
+
+            // 7. Workflow Centered Funnel Bar Chart (Floating symmetric bars)
+            const funnelSymmetric = data.workflow_funnel.values.map(v => [-v / 2, v / 2]);
+            createOrUpdateChart('chartWorkflowFunnel', {
+                type: 'bar',
+                data: {
+                    labels: data.workflow_funnel.labels,
+                    datasets: [{
+                        label: 'จำนวนรายการ',
+                        data: funnelSymmetric,
+                        backgroundColor: '#facc15',
+                        borderColor: '#eab308',
+                        borderWidth: 1,
+                        borderRadius: 3
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function(ctx) {
+                                    const orig = data.workflow_funnel.values[ctx.dataIndex] || 0;
+                                    return ` จำนวน: ${orig} รายการ`;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { display: false },
+                        y: { grid: { display: false } }
+                    }
+                }
+            });
+
+            // 8. Top Borrowed Equipment Horizontal Bar
+            createOrUpdateChart('chartTopEquipment', {
+                type: 'bar',
+                data: {
+                    labels: data.top_equipment_bar.labels.length ? data.top_equipment_bar.labels : ['ยังไม่มีรายการยืม'],
+                    datasets: [{
+                        label: 'จำนวนชิ้นที่ถูกยืม',
+                        data: data.top_equipment_bar.values.length ? data.top_equipment_bar.values : [0],
+                        backgroundColor: ['#ea580c', '#f59e0b', '#fbbf24', '#84cc16', '#65a30d', '#94a3b8'],
+                        borderRadius: 4
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } },
+                        y: { grid: { display: false } }
+                    }
+                }
+            });
+        }
+
+        // 5. Department Proportional Treemap
+        renderTreemap(data.dept_treemap);
+
+        if (badge) badge.textContent = 'อัปเดตเรียลไทม์แล้ว ✓';
+    } catch (err) {
+        console.error(err);
+        if (badge) badge.textContent = 'โหลดข้อมูลไม่สำเร็จ';
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    loadDashboardAnalytics();
+});
+</script>
+{% endblock %}

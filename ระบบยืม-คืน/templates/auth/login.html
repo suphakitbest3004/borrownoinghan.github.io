@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}เข้าสู่ระบบ{% endblock %}
+{% block guest_navbar %}{% endblock %}
+
+{% block content %}
+<div class="auth-container w-100">
+    <div style="margin-bottom: 16px;">
+        <a href="{{ url_for('index') }}" style="display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); text-decoration: none; font-size: 15px; font-weight: 500;">
+            ← กลับหน้าแรก
+        </a>
+    </div>
+    <div class="card w-100">
+        <div class="card-body auth-card-body">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="width: 52px; height: 52px; background: var(--primary); color: white; border-radius: var(--radius-lg); display: inline-flex; align-items: center; justify-content: center; font-size: 1.6rem; margin-bottom: 0.75rem;">
+                    🔐
+                </div>
+                <h1 style="font-size: 1.5rem; font-weight: 700; color: var(--text-main); margin-bottom: 6px;">เข้าสู่ระบบ</h1>
+                <p style="font-size: 15px; color: var(--text-muted); margin-bottom: 0;">ระบบยืม-คืนวัสดุและครุภัณฑ์ วิทยาลัยการอาชีพหนองหาน</p>
+            </div>
+
+            <!-- Standard Protected Login Form -->
+            <form action="{{ url_for('login', next=request.args.get('next')) if request.args.get('next') else url_for('login') }}" method="POST" autocomplete="on">
+                <input type="hidden" name="_bot_token" value="{{ bot_token }}">
+                <!-- Honeypot Trap for Automated Bots -->
+                <div style="position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden;" aria-hidden="true">
+                    <label for="login_website_url">Website</label>
+                    <input type="text" id="login_website_url" name="website_url" tabindex="-1" autocomplete="off" value="">
+                </div>
+
+                <div class="form-group mb-3">
+                    <label class="form-label">อีเมลผู้ใช้งาน</label>
+                    <input type="email" name="email" class="form-control" placeholder="เช่น student@nonghan.ac.th" required autofocus autocomplete="email">
+                </div>
+
+                <div class="form-group mb-3">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <label class="form-label" style="margin-bottom: 0;">รหัสผ่าน</label>
+                    </div>
+                    <input type="password" name="password" class="form-control" placeholder="••••••••" required autocomplete="current-password">
+                </div>
+
+                <!-- Anti-Bot Dynamic SVG CAPTCHA -->
+                <div class="form-group mb-3">
+                    <label class="form-label">รหัสยืนยันตัวตน (ป้องกันบอท) <span style="color: var(--danger);">*</span></label>
+                    <div style="display: flex; align-items: center; gap: 0.65rem; margin-bottom: 0.55rem; flex-wrap: wrap;">
+                        <img id="loginCaptchaImg"
+                             src="{{ url_for('security_captcha') }}"
+                             alt="รหัสยืนยันความปลอดภัย"
+                             style="height: 52px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: #f8fafc;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="refreshCaptcha('loginCaptchaImg')" title="เปลี่ยนรหัสใหม่">
+                            🔄 เปลี่ยนรหัส
+                        </button>
+                    </div>
+                    <input type="text"
+                           name="captcha_code"
+                           class="form-control"
+                           placeholder="พิมพ์ตัวอักษร 5 ตัวที่เห็นในภาพ"
+                           required
+                           maxlength="5"
+                           autocomplete="off"
+                           style="text-transform: uppercase; letter-spacing: 0.15em; font-weight: 600;">
+                </div>
+
+                <button type="submit" class="btn btn-primary w-100" style="padding: 12px; font-size: 16px; font-weight: 600; margin-top: 8px;">
+                    เข้าสู่ระบบอย่างปลอดภัย
+                </button>
+            </form>
+
+            <div style="text-align: center; margin-top: 1.5rem; font-size: 0.875rem; color: var(--text-muted);">
+                ยังไม่มีบัญชีผู้ใช้? <a href="{{ url_for('register') }}" style="color: var(--accent-blue); font-weight: 600;">สมัครสมาชิกใหม่</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+function refreshCaptcha(imgId) {
+    const img = document.getElementById(imgId);
+    if (img) {
+        img.src = "{{ url_for('security_captcha') }}?r=" + Date.now();
+    }
+}
+</script>
+{% endblock %}
