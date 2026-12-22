@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}ใบอนุญาตยืมวัสดุ/ครุภัณฑ์ คำขอเลขที่ {{ borrowing.borrow_id }}{% endblock %}
+{% block title %}{{ doc_title }} เลขที่ {{ doc_number }}{% endblock %}
 
 {% block extra_head %}
 <style>
@@ -13,6 +13,7 @@
     .main-content { padding: 0 !important; }
     .app-footer { display: none !important; }
     .mobile-topbar { display: none !important; }
+    .chatbot-widget { display: none !important; }
     .permit-sheet { box-shadow: none !important; border: none !important; margin: 0 !important; }
 }
 .permit-sheet {
@@ -28,7 +29,7 @@
     padding: 0.5rem; border-top: 1px solid #ccc; border-bottom: 1px solid #ccc;
     letter-spacing: 0.05em; color: #1a1a2e;
 }
-.permit-doc-number { display: flex; justify-content: flex-end; font-size: 0.82rem; margin-bottom: 1rem; gap: 1.5rem; }
+.permit-doc-number { display: flex; justify-content: flex-end; font-size: 0.82rem; margin-bottom: 1rem; gap: 1.5rem; flex-wrap: wrap; }
 .permit-info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 2rem; margin-bottom: 1.2rem; }
 .permit-info-item { display: flex; gap: 0.4rem; align-items: baseline; border-bottom: 1px dotted #ccc; padding-bottom: 0.25rem; }
 .permit-info-item .label { font-weight: 600; white-space: nowrap; min-width: 110px; font-size: 0.83rem; }
@@ -58,71 +59,78 @@
 {% block content %}
 <div style="max-width: 860px; margin: 0 auto;">
     <div class="no-print" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.25rem; flex-wrap:wrap; gap:0.75rem;">
-        <a href="{{ url_for('admin_requests') }}" class="btn btn-secondary btn-sm">← ย้อนกลับ</a>
-        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">🖨️ พิมพ์ใบอนุญาตยืม (Print)</button>
+        <a href="{{ back_url }}" class="btn btn-secondary btn-sm">← ย้อนกลับ</a>
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">🖨️ พิมพ์ใบยืม (Print)</button>
     </div>
 
     <div class="permit-sheet">
         <!-- School Header -->
         <div class="permit-school-header">
-            <div style="font-size:2rem; line-height:1; margin-bottom:0.4rem;">🏫</div>
+            <img src="{{ url_for('static', filename='images/college_logo.jpg') }}" alt="ตราวิทยาลัยการอาชีพหนองหาน" class="doc-college-logo">
             <h1>วิทยาลัยการอาชีพหนองหาน</h1>
             <div class="sub-dept">Nonghan Industrial and Community Education College</div>
             <div class="sub-dept" style="margin-top:0.2rem;">งานพัสดุและสินทรัพย์ถาวร ฝ่ายบริหารทรัพยากร</div>
         </div>
 
-        <div class="permit-doc-title">ใบอนุญาตยืมวัสดุ / ครุภัณฑ์</div>
+        <div class="permit-doc-title">{{ doc_title }}</div>
 
         <div class="permit-doc-number">
-            <span>เลขที่ใบอนุญาต: <strong>BF-{{ '%05d' % borrowing.borrow_id }}</strong></span>
-            <span>วันที่อนุมัติ: <strong>{{ borrowing.borrow_date.strftime('%d/%m/%Y') }}</strong></span>
+            <span>เลขที่เอกสาร: <strong>{{ doc_number }}</strong></span>
+            <span>{{ doc_date_label }}: <strong>{{ borrow_date.strftime('%d/%m/%Y') if borrow_date else '-' }}</strong></span>
         </div>
 
         <!-- Borrower Info -->
         <div class="section-title">ข้อมูลผู้ขอยืม</div>
         <div class="permit-info-grid">
-            <div class="permit-info-item"><span class="label">ชื่อ-นามสกุล:</span><span class="value">{{ borrowing.user.full_name }}</span></div>
-            <div class="permit-info-item"><span class="label">รหัสประจำตัว:</span><span class="value">{{ borrowing.user.student_or_citizen_id }}</span></div>
-            <div class="permit-info-item"><span class="label">แผนก/สังกัด:</span><span class="value">{{ borrowing.user.department or '-' }}</span></div>
-            <div class="permit-info-item"><span class="label">ประเภทผู้ยืม:</span><span class="value">{{ borrowing.user.role_display }}</span></div>
-            <div class="permit-info-item"><span class="label">เบอร์โทรศัพท์:</span><span class="value">{{ borrowing.user.phone_number or '-' }}</span></div>
-            <div class="permit-info-item"><span class="label">อีเมล:</span><span class="value">{{ borrowing.user.email }}</span></div>
+            <div class="permit-info-item"><span class="label">ชื่อ-นามสกุล:</span><span class="value">{{ borrower.full_name }}</span></div>
+            <div class="permit-info-item"><span class="label">รหัสประจำตัว:</span><span class="value">{{ borrower.student_or_citizen_id }}</span></div>
+            <div class="permit-info-item"><span class="label">แผนก/สังกัด:</span><span class="value">{{ borrower.department or '-' }}</span></div>
+            <div class="permit-info-item"><span class="label">ประเภทผู้ยืม:</span><span class="value">{{ borrower.role_display }}</span></div>
+            <div class="permit-info-item"><span class="label">เบอร์โทรศัพท์:</span><span class="value">{{ borrower.phone_number or '-' }}</span></div>
+            <div class="permit-info-item"><span class="label">อีเมล:</span><span class="value">{{ borrower.email }}</span></div>
         </div>
 
         <!-- Borrow Details -->
         <div class="section-title">รายละเอียดการยืม</div>
         <div class="permit-info-grid">
-            <div class="permit-info-item"><span class="label">วันที่ยืม:</span><span class="value">{{ borrowing.borrow_date.strftime('%d/%m/%Y %H:%M') }} น.</span></div>
-            <div class="permit-info-item"><span class="label">กำหนดคืนภายใน:</span><span class="value"><strong>{{ borrowing.due_date.strftime('%d/%m/%Y') }}</strong></span></div>
-            <div class="permit-info-item" style="grid-column: 1 / -1;"><span class="label">วัตถุประสงค์:</span><span class="value">{{ borrowing.borrow_request.purpose or 'ไม่ระบุวัตถุประสงค์' }}</span></div>
+            <div class="permit-info-item"><span class="label">วันที่ทำรายการ:</span><span class="value">{{ borrow_date.strftime('%d/%m/%Y %H:%M') if borrow_date else '-' }} น.</span></div>
+            <div class="permit-info-item"><span class="label">กำหนดคืนภายใน:</span><span class="value"><strong>{{ due_date.strftime('%d/%m/%Y') if due_date else '-' }}</strong></span></div>
+            <div class="permit-info-item" style="grid-column: 1 / -1;"><span class="label">วัตถุประสงค์:</span><span class="value">{{ purpose }}</span></div>
         </div>
 
         <!-- Equipment Table -->
-        <div class="section-title">รายการวัสดุ/ครุภัณฑ์ที่ยืม</div>
+        <div class="section-title">รายการวัสดุ/ครุภัณฑ์ที่ยืม ({{ borrow_items|length }} รายการ)</div>
         <table class="permit-table">
             <thead>
                 <tr>
-                    <th style="width:5%">ที่</th>
-                    <th style="width:15%">รหัสครุภัณฑ์</th>
-                    <th style="width:35%">ชื่อวัสดุ/ครุภัณฑ์</th>
-                    <th style="width:15%">ประเภท</th>
+                    <th style="width:6%">ที่</th>
+                    <th style="width:16%">รหัสครุภัณฑ์</th>
+                    <th style="width:34%">ชื่อวัสดุ/ครุภัณฑ์</th>
+                    <th style="width:14%">ประเภท</th>
                     <th style="width:10%; text-align:center">จำนวน</th>
                     <th style="width:20%">สถานที่จัดเก็บ</th>
                 </tr>
             </thead>
             <tbody>
+                {% for line in borrow_items %}
                 <tr>
-                    <td style="text-align:center">1</td>
-                    <td style="font-family:monospace; font-size:0.78rem">{{ borrowing.equipment.equipment_code }}</td>
-                    <td><strong>{{ borrowing.equipment.name }}</strong>{% if borrowing.equipment.description %}<div style="font-size:0.75rem; color:#666">{{ borrowing.equipment.description[:60] }}{% if borrowing.equipment.description|length > 60 %}...{% endif %}</div>{% endif %}</td>
-                    <td style="font-size:0.78rem">{{ borrowing.equipment.category.type_display }}</td>
-                    <td style="text-align:center; font-weight:700">{{ borrowing.quantity }}</td>
-                    <td style="font-size:0.78rem">{{ borrowing.equipment.location.location_name }}</td>
+                    <td style="text-align:center">{{ loop.index }}</td>
+                    <td style="font-family:monospace; font-size:0.78rem">{{ line.equipment.equipment_code }}</td>
+                    <td>
+                        <strong>{{ line.equipment.name }}</strong>
+                        {% if line.equipment.description %}
+                            <div style="font-size:0.75rem; color:#666">{{ line.equipment.description[:60] }}{% if line.equipment.description|length > 60 %}...{% endif %}</div>
+                        {% endif %}
+                    </td>
+                    <td style="font-size:0.78rem">{{ line.equipment.category.type_display if line.equipment.category else '-' }}</td>
+                    <td style="text-align:center; font-weight:700">{{ line.quantity }}</td>
+                    <td style="font-size:0.78rem">{{ line.equipment.location.location_name if line.equipment.location else '-' }}</td>
                 </tr>
+                {% endfor %}
                 <tr style="background:#f0f0f0">
-                    <td colspan="4" style="text-align:right; font-weight:700; border:none">รวมจำนวนที่ยืมทั้งหมด</td>
-                    <td style="text-align:center; font-weight:700; font-size:1.05rem">{{ borrowing.quantity }}</td>
-                    <td>รายการ</td>
+                    <td colspan="4" style="text-align:right; font-weight:700; border:none">รวมจำนวนที่ยืมทั้งหมด ({{ borrow_items|length }} รายการ)</td>
+                    <td style="text-align:center; font-weight:700; font-size:1.05rem">{{ total_quantity }}</td>
+                    <td>ชิ้น</td>
                 </tr>
             </tbody>
         </table>
@@ -132,7 +140,7 @@
             <strong>เงื่อนไขการยืมวัสดุ/ครุภัณฑ์ ของวิทยาลัยการอาชีพหนองหาน</strong>
             <ol>
                 <li>ผู้ยืมต้องรับผิดชอบดูแลรักษาวัสดุ/ครุภัณฑ์ที่ยืมไปให้อยู่ในสภาพดีและครบถ้วน</li>
-                <li>ต้องส่งคืนภายในกำหนดวันและเวลาที่ระบุไว้ในใบอนุญาต หากเกินกำหนดจะถูกปรับวันละ 100 บาท</li>
+                <li>ต้องส่งคืนภายในกำหนดวันและเวลาที่ระบุไว้ในใบยืม หากเกินกำหนดจะถูกปรับวันละ 100 บาท</li>
                 <li>หากเกิดความเสียหายหรือสูญหาย ผู้ยืมต้องรับผิดชอบชดใช้ตามราคาที่ประเมิน</li>
                 <li>ห้ามโอนสิทธิ์การยืมให้ผู้อื่นโดยไม่ได้รับอนุญาต</li>
                 <li>ต้องคืนวัสดุ/ครุภัณฑ์พร้อมอุปกรณ์ประกอบให้ครบถ้วนสมบูรณ์</li>
@@ -144,30 +152,30 @@
             <div class="signature-box">
                 <div class="signature-line"></div>
                 <div class="sig-label">ลายมือชื่อผู้ยืม</div>
-                <div class="sig-name">({{ borrowing.user.full_name }})</div>
-                <div class="sig-dept">{{ borrowing.user.role_display }}</div>
-                <div class="sig-dept">{{ borrowing.user.department or '' }}</div>
-                <div class="sig-date">วันที่ ......../........../..........[…]</div>
+                <div class="sig-name">({{ borrower.full_name }})</div>
+                <div class="sig-dept">{{ borrower.role_display }}</div>
+                <div class="sig-dept">{{ borrower.department or '' }}</div>
+                <div class="sig-date">วันที่ ......../........../..........</div>
             </div>
             <div class="signature-box">
                 <div class="signature-line"></div>
                 <div class="sig-label">ลายมือชื่อผู้อนุมัติ</div>
-                <div class="sig-name">{% if borrowing.borrow_request.approver %}({{ borrowing.borrow_request.approver.full_name }}){% else %}(....................................................){% endif %}</div>
+                <div class="sig-name">{% if approver %}({{ approver.full_name }}){% else %}(....................................................){% endif %}</div>
                 <div class="sig-dept">เจ้าหน้าที่พัสดุ / ผู้มีอำนาจอนุมัติ</div>
-                <div class="sig-date">วันที่ ......../........../..........…</div>
+                <div class="sig-date">วันที่ ......../........../..........</div>
             </div>
             <div class="signature-box">
                 <div class="signature-line"></div>
                 <div class="sig-label">ลายมือชื่อผู้บังคับบัญชา</div>
                 <div class="sig-name">(.....................................................)</div>
                 <div class="sig-dept">หัวหน้าแผนกวิชา / ผู้อำนวยการ</div>
-                <div class="sig-date">วันที่ ......../........../..........…</div>
+                <div class="sig-date">วันที่ ......../........../..........</div>
             </div>
         </div>
 
         <div class="permit-footer-note">
             เอกสารนี้ออกโดยระบบสารสนเทศบริการยืม-คืนวัสดุและครุภัณฑ์ วิทยาลัยการอาชีพหนองหาน |
-            พิมพ์เมื่อ: {{ now.strftime('%d/%m/%Y %H:%M') }} น. | เลขที่อ้างอิงระบบ: BF-{{ '%05d' % borrowing.borrow_id }}
+            พิมพ์เมื่อ: {{ now.strftime('%d/%m/%Y %H:%M') }} น. | เลขที่อ้างอิงระบบ: {{ doc_number }}
         </div>
     </div>
 </div>

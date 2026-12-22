@@ -44,10 +44,16 @@
                 </select>
             </div>
             <button type="submit" class="btn btn-primary btn-sm">ค้นหา</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="scanEquipmentButton">📷 สแกน QR</button>
             {% if search_query or selected_cat %}
                 <a href="{{ url_for('admin_equipment') }}" class="btn btn-secondary btn-sm">ล้าง</a>
             {% endif %}
         </form>
+        <div id="equipmentScannerWrap" style="display:none; margin-top:1rem;">
+            <video id="equipmentScannerVideo" playsinline style="width:min(100%, 420px); border-radius:12px; background:#0f172a;"></video>
+            <div id="equipmentScannerStatus" class="form-text">จัด QR ให้อยู่ในกรอบกล้อง</div>
+            <button type="button" id="stopEquipmentScanner" class="btn btn-secondary btn-sm">ปิดกล้อง</button>
+        </div>
     </div>
 </div>
 
@@ -84,17 +90,11 @@
                                 <td style="font-family: monospace; font-weight: 600;">
                                     {{ item.equipment_code }}
                                 </td>
-                                <td>
-                                    <div style="font-weight: 600;">{{ item.name }}</div>
-                                    {% if item.description %}
-                                        <div style="font-size: 0.75rem; color: var(--text-muted); max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                                            {{ item.description }}
-                                        </div>
-                                    {% endif %}
+                                <td style="font-weight: 600;">
+                                    <span class="cell-truncate" title="{{ item.name }}">{{ item.name }}</span>
                                 </td>
                                 <td>
                                     <span class="badge badge-secondary">{{ item.category.category_name }}</span>
-                                    <div style="font-size: 0.7rem; color: var(--text-muted);">{{ item.category.type_display }}</div>
                                 </td>
                                 <td>
                                     <span style="font-size: 0.85rem;">📍 {{ item.location.location_name }}</span>
@@ -109,6 +109,7 @@
                                     <span class="badge {{ item.status_badge_class }}">{{ item.status_display }}</span>
                                 </td>
                                 <td style="text-align: right; white-space: nowrap;">
+                                    <a class="btn btn-secondary btn-sm" href="{{ url_for('equipment_qr', equipment_id=item.equipment_id) }}" target="_blank" rel="noopener" title="เปิด QR สำหรับพิมพ์">▦ QR</a>
                                     <!-- Edit Button -->
                                     <button type="button" class="btn btn-secondary btn-sm" onclick="openEditEquipmentModal('{{ item.equipment_id }}', '{{ item.equipment_code }}', '{{ item.name|escape }}', '{{ item.category_id }}', '{{ item.location_id }}', '{{ item.total_quantity }}', '{{ item.status }}', '{{ (item.description or '')|escape }}', '{{ item.image_path or '' }}')">
                                         ✏️ แก้ไข
@@ -138,7 +139,7 @@
 
 <!-- Add Equipment Modal (Requirement 3 & 4) -->
 <div class="modal-backdrop" id="addEquipmentModal">
-    <div class="modal-box" style="max-width: 600px;">
+    <div class="modal-box">
         <div class="modal-header">
             <h2 class="modal-title">➕ เพิ่มวัสดุ / ครุภัณฑ์ใหม่</h2>
             <button type="button" class="modal-close" onclick="closeModal('addEquipmentModal')">✕</button>
@@ -225,7 +226,7 @@
 
 <!-- Edit Equipment Modal (Requirement 3 & 4) -->
 <div class="modal-backdrop" id="editEquipmentModal">
-    <div class="modal-box" style="max-width: 600px;">
+    <div class="modal-box">
         <div class="modal-header">
             <h2 class="modal-title">✏️ แก้ไขข้อมูลวัสดุ / ครุภัณฑ์</h2>
             <button type="button" class="modal-close" onclick="closeModal('editEquipmentModal')">✕</button>
@@ -306,6 +307,55 @@
 {% endblock %}
 
 {% block extra_scripts %}
+<script>
+(() => {
+    const startButton = document.getElementById('scanEquipmentButton');
+    const stopButton = document.getElementById('stopEquipmentScanner');
+    const wrap = document.getElementById('equipmentScannerWrap');
+    const video = document.getElementById('equipmentScannerVideo');
+    const status = document.getElementById('equipmentScannerStatus');
+    const searchForm = startButton?.closest('form');
+    let stream;
+    let timer;
+
+    async function stopScanner() {
+        clearInterval(timer);
+        stream?.getTracks().forEach(track => track.stop());
+        stream = null;
+        if (video) video.srcObject = null;
+        if (wrap) wrap.style.display = 'none';
+    }
+
+    startButton?.addEventListener('click', async () => {
+        if (!('BarcodeDetector' in window)) {
+            status.textContent = 'เบราว์เซอร์นี้ยังไม่รองรับการสแกน QR กรุณาพิมพ์รหัสในช่องค้นหา';
+            wrap.style.display = 'block';
+            return;
+        }
+        try {
+            const detector = new BarcodeDetector({ formats: ['qr_code'] });
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            wrap.style.display = 'block';
+            video.srcObject = stream;
+            await video.play();
+            timer = setInterval(async () => {
+                if (video.readyState < 2) return;
+                const codes = await detector.detect(video);
+                if (!codes.length) return;
+                const value = codes[0].rawValue.replace(/^EQ:/i, '');
+                searchForm.querySelector('[name="q"]').value = value;
+                await stopScanner();
+                searchForm.requestSubmit();
+            }, 350);
+        } catch (error) {
+            status.textContent = 'เปิดกล้องไม่สำเร็จ กรุณาอนุญาตการใช้กล้องและเปิดผ่าน HTTPS';
+            wrap.style.display = 'block';
+        }
+    });
+    stopButton?.addEventListener('click', stopScanner);
+    window.addEventListener('pagehide', stopScanner);
+})();
+</script>
 <script>
 function openEditEquipmentModal(id, code, name, categoryId, locationId, totalQty, status, description, imagePath) {
     document.getElementById('editEquipmentForm').action = `/admin/equipment/${id}/edit`;

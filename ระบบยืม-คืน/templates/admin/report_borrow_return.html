@@ -204,7 +204,7 @@
 {% endblock %}
 
 {% block content %}
-<div style="max-width: 1160px; margin: 0 auto;">
+<div style="width: 100%;">
     <!-- Top Action Navigation -->
     <div class="no-print" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 0.75rem;">
         <div style="display: flex; align-items: center; gap: 0.75rem;">
@@ -214,9 +214,9 @@
             <span style="color: var(--text-muted); font-size: 0.85rem;">/ รายงานการยืม-การคืน</span>
         </div>
         <div style="display: flex; gap: 0.5rem;">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="exportTableToCSV('report-table-export.csv')">
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('report_borrow_return', type=report_type, department=selected_dept, start_date=start_date, end_date=end_date, format='csv') }}">
                 <span>📥</span> ส่งออก CSV (Excel)
-            </button>
+            </a>
             <button type="button" class="btn btn-primary btn-sm" onclick="window.print()" style="font-weight: 600;">
                 <span>🖨️</span> พิมพ์รายงาน (Print / A4)
             </button>
@@ -291,7 +291,7 @@
     <div class="report-sheet" id="reportContentArea">
         <!-- Institution Header -->
         <div class="report-header">
-            <div style="font-size: 1.8rem; margin-bottom: 0.2rem;">🏫</div>
+            <img src="{{ url_for('static', filename='images/college_logo.jpg') }}" alt="ตราวิทยาลัยการอาชีพหนองหาน" class="doc-college-logo">
             <h1>วิทยาลัยการอาชีพหนองหาน</h1>
             <div class="sub">Nonghan Industrial and Community Education College</div>
             <div class="sub">งานพัสดุและสินทรัพย์ถาวร ฝ่ายบริหารทรัพยากร</div>

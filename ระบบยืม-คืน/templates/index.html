@@ -4,37 +4,66 @@
 {% block guest_navbar %}{% endblock %}
 
 {% block content %}
-<div class="landing-container" style="width: 100%; margin: 1.5rem auto 3rem;">
-    <!-- Main Hero Card -->
-    <div class="card" style="padding: clamp(2rem, 4vw, 3.5rem) clamp(1.25rem, 3.5vw, 3rem); box-shadow: var(--shadow-md); border-radius: var(--radius-xl); border: 1px solid var(--border); margin-bottom: 2rem; text-align: center; background: radial-gradient(circle at top, rgba(241, 245, 249, 0.7) 0%, #ffffff 80%);">
-        <div style="display: inline-flex; align-items: center; gap: 0.5rem; background: var(--accent-blue-light); border: 1px solid var(--accent-blue-border); color: var(--accent-blue); padding: 0.35rem 0.95rem; border-radius: var(--radius-full); font-size: 0.82rem; font-weight: 600; margin-bottom: 1.5rem;">
+<div class="landing-container" id="landingHeroWrap" style="width: 100%; max-width: 780px; margin: 2rem auto 3rem; transition: max-width 0.35s cubic-bezier(0.16, 1, 0.3, 1);">
+    <!-- Main Hero Card (College Theme: ฟ้า - ขาว - แดง + Transparent Glass Over Campus Photo) -->
+    <div class="card" id="landingHeroCard" style="padding: 0; box-shadow: 0 20px 48px rgba(15, 23, 42, 0.22); border-radius: var(--radius-xl); border: 1px solid rgba(255, 255, 255, 0.72); margin-bottom: 2rem; text-align: center; background: rgba(255, 255, 255, 0.36); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); overflow: hidden;">
+        <div style="height: 6px; width: 100%; background: linear-gradient(90deg, #0284c7 0%, #38bdf8 34%, #ffffff 50%, #f87171 66%, #dc2626 100%);"></div>
+        <div style="padding: clamp(2rem, 4vw, 3.25rem) clamp(1.25rem, 3.5vw, 2.75rem);">
+        <div style="display: inline-flex; align-items: center; gap: 0.5rem; background: rgba(224, 242, 254, 0.9); border: 1px solid #7dd3fc; color: #0369a1; padding: 0.35rem 0.95rem; border-radius: var(--radius-full); font-size: 0.82rem; font-weight: 600; margin-bottom: 1.25rem;">
             <span>🎓</span> วิทยาลัยการอาชีพหนองหาน สอศ.
         </div>
 
-        <div style="width: 80px; height: 80px; background: var(--primary); color: white; border-radius: var(--radius-lg); display: inline-flex; align-items: center; justify-content: center; font-size: 2.5rem; margin-bottom: 1.25rem; box-shadow: var(--shadow-sm);">
-            📦
+        <div>
+            <img src="{{ url_for('static', filename='images/college_logo.jpg') }}" alt="ตราประจำวิทยาลัยการอาชีพหนองหาน" class="hero-college-logo">
         </div>
         
-        <h1 style="font-size: clamp(1.5rem, 3.5vw, 2.35rem); font-weight: 700; color: var(--text-main); margin-bottom: 0.65rem; line-height: 1.35;">
+        <h1 id="heroTitleSplit" class="hero-split-first" style="font-size: clamp(1.5rem, 3.5vw, 2.35rem); font-weight: 700; color: #0f172a; margin-bottom: 0.65rem; line-height: 1.35;">
             ระบบบริการยืม-คืนวัสดุและครุภัณฑ์
         </h1>
-        <p style="font-size: clamp(0.95rem, 1.6vw, 1.15rem); font-weight: 600; color: var(--accent-blue); margin-bottom: 1rem;">
+        <p id="heroSubSplit" class="hero-split-rest" style="font-size: clamp(0.95rem, 1.6vw, 1.15rem); font-weight: 700; color: #b91c1c; margin-bottom: 1rem;">
             วิทยาลัยการอาชีพหนองหาน จังหวัดอุดรธานี
         </p>
-        <p style="font-size: clamp(0.88rem, 1.2vw, 0.98rem); color: var(--text-muted); max-width: 680px; margin: 0 auto 2.5rem; line-height: 1.75;">
+        <p style="font-size: clamp(0.9rem, 1.2vw, 1rem); color: #0f172a; font-weight: 500; max-width: 660px; margin: 0 auto 2.25rem; line-height: 1.75;">
             ยินดีต้อนรับสู่ระบบสารสนเทศบริการยืม-คืนอุปกรณ์การเรียนการสอน เครื่องมือวัด และครุภัณฑ์ออนไลน์ 24 ชั่วโมง 
             พร้อมระบบแจ้งเตือนอัตโนมัติผ่าน Email และ LINE Messaging API
         </p>
 
         <!-- Main Action Buttons -->
         <div style="display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; margin-bottom: 0.5rem;">
-            <a href="{{ url_for('login') }}" class="btn btn-primary" style="padding: 0.85rem 1.85rem; font-size: 1.05rem; font-weight: 600; border-radius: var(--radius-md); box-shadow: var(--shadow-sm); min-width: 170px;">
+            <a href="{{ url_for('login') }}" class="btn btn-primary btn-rainbow" style="padding: 0.85rem 1.85rem; font-size: 1.05rem; font-weight: 600; min-width: 170px;">
                 <span>🔑</span> เข้าสู่ระบบ
             </a>
-            <a href="{{ url_for('register') }}" class="btn btn-secondary" style="padding: 0.85rem 1.85rem; font-size: 1.05rem; font-weight: 600; border-radius: var(--radius-md); border: 1px solid var(--border-dark); min-width: 170px;">
+            <a href="{{ url_for('register') }}" class="btn btn-secondary" style="padding: 0.85rem 1.85rem; font-size: 1.05rem; font-weight: 600; border-radius: 0.75rem; border: 1px solid var(--border-dark); min-width: 170px;">
                 <span>📝</span> สมัครสมาชิกใหม่
             </a>
         </div>
+        </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(() => {
+    const wrap = document.getElementById('landingHeroWrap');
+    const titleEl = document.getElementById('heroTitleSplit');
+    const subEl = document.getElementById('heroSubSplit');
+    if (!wrap) return;
+
+    let expandProgress = 0;
+    function applyExpand(val) {
+        expandProgress = Math.min(Math.max(val, 0), 1);
+        const targetWidth = 780 + expandProgress * 220;
+        const shift = expandProgress * 14;
+        wrap.style.maxWidth = `${Math.round(targetWidth)}px`;
+        if (titleEl) titleEl.style.transform = `translateX(-${shift.toFixed(1)}px)`;
+        if (subEl) subEl.style.transform = `translateX(${shift.toFixed(1)}px)`;
+    }
+
+    window.addEventListener('wheel', (e) => {
+        if (e.target && e.target.closest && e.target.closest('.chatbot-widget')) return;
+        applyExpand(expandProgress + e.deltaY * 0.0012);
+    }, { passive: true });
+})();
+</script>
 {% endblock %}

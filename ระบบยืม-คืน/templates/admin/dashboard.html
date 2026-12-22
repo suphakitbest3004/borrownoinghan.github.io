@@ -740,18 +740,25 @@
                             <tbody>
                                 {% for r in recent_requests %}
                                     <tr>
+                                        <td style="font-weight: 600;">{{ r.user.full_name }}</td>
                                         <td>
-                                            <div style="font-weight: 600;">{{ r.user.full_name }}</div>
-                                            <div style="font-size: 0.7rem; color: var(--text-muted);">{{ r.request_date.strftime('%d/%m/%Y') }}</div>
-                                        </td>
-                                        <td>{{ r.equipment.name }} ({{ r.quantity }} ชิ้น)</td>
-                                        <td>
-                                            <span class="badge {{ r.status_badge_class }}">{{ r.status_display }}</span>
-                                            {% if r.status == 'approved' and r.borrowing %}
-                                            <div style="margin-top: 0.2rem;">
-                                                <a href="{{ url_for('borrow_permit', borrow_id=r.borrowing.borrow_id) }}" target="_blank" style="font-size: 0.68rem; color: var(--text-muted); text-decoration: underline;">🖨️ ใบอนุญาต</a>
-                                            </div>
+                                            {% if r.items %}
+                                                <span class="cell-truncate" title="{{ r.items|map(attribute='equipment.name')|join(', ') }}">
+                                                    {{ r.items[0].equipment.name }}{% if r.items|length > 1 %} (+{{ r.items|length - 1 }}){% endif %}
+                                                </span>
+                                            {% elif r.equipment %}
+                                                <span class="cell-truncate" title="{{ r.equipment.name }}">{{ r.equipment.name }}</span>
+                                            {% else %}
+                                                -
                                             {% endif %}
+                                        </td>
+                                        <td>
+                                            <div style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                                                <span class="badge {{ r.status_badge_class }}">{{ r.status_display }}</span>
+                                                {% if r.status == 'approved' and r.borrowing %}
+                                                    <a href="{{ url_for('borrow_permit', borrow_id=r.borrowing.borrow_id) }}" target="_blank" style="font-size: 0.72rem; color: var(--text-muted); text-decoration: underline;">🖨️ ใบอนุญาต</a>
+                                                {% endif %}
+                                            </div>
                                         </td>
                                     </tr>
                                 {% endfor %}
@@ -779,18 +786,17 @@
                                 {% for b in recent_borrowings %}
                                     <tr>
                                         <td style="font-weight: 600;">{{ b.user.full_name }}</td>
-                                        <td>{{ b.equipment.name }}</td>
+                                        <td><span class="cell-truncate" title="{{ b.equipment.name }}">{{ b.equipment.name }}</span></td>
                                         <td style="font-size: 0.85rem; {% if b.is_overdue %}color: var(--danger); font-weight:600;{% endif %}">
                                             {{ b.due_date.strftime('%d/%m/%Y') }}
-                                            {% if b.is_overdue %}<div style="font-size:0.68rem;">🔴 เกินกำหนด</div>{% endif %}
                                         </td>
                                         <td>
-                                            <span class="badge {{ b.status_badge_class }}">{{ b.status_display }}</span>
-                                            {% if b.return_record %}
-                                            <div style="margin-top: 0.2rem;">
-                                                <a href="{{ url_for('return_form_print', return_id=b.return_record.return_id) }}" target="_blank" style="font-size: 0.68rem; color: var(--text-muted); text-decoration: underline;">🖨️ ใบรับคืน</a>
+                                            <div style="display: inline-flex; align-items: center; gap: 0.4rem;">
+                                                <span class="badge {{ b.status_badge_class }}">{{ b.status_display }}</span>
+                                                {% if b.return_record %}
+                                                    <a href="{{ url_for('return_form_print', return_id=b.return_record.return_id) }}" target="_blank" style="font-size: 0.72rem; color: var(--text-muted); text-decoration: underline;">🖨️ ใบรับคืน</a>
+                                                {% endif %}
                                             </div>
-                                            {% endif %}
                                         </td>
                                     </tr>
                                 {% endfor %}

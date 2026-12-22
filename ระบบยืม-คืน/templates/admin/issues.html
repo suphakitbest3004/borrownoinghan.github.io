@@ -165,15 +165,13 @@
                 <table class="table">
                     <thead>
                         <tr>
-                            <th style="width: 90px;">รหัสแจ้ง</th>
-                            <th style="width: 140px;">วันที่แจ้ง</th>
-                            <th style="min-width: 180px;">ผู้รายงาน & การติดต่อ</th>
-                            <th style="width: 140px;">หมวดหมู่</th>
-                            <th style="min-width: 220px;">หัวข้อปัญหา & รายละเอียด</th>
-                            <th style="width: 80px; text-align: center;">รูปภาพ</th>
-                            <th style="width: 120px; text-align: center;">สถานะ</th>
-                            <th style="min-width: 160px;">ผลการตอบกลับ</th>
-                            <th style="width: 110px; text-align: right;">การจัดการ</th>
+                            <th>รหัสแจ้ง</th>
+                            <th>วันที่แจ้ง</th>
+                            <th>ผู้รายงาน</th>
+                            <th>หมวดหมู่</th>
+                            <th>หัวข้อปัญหา</th>
+                            <th>สถานะ</th>
+                            <th style="text-align: right;">การจัดการ</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -185,93 +183,39 @@
                                 </td>
 
                                 <!-- Created Date -->
-                                <td style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.4;">
-                                    <div>{{ issue.created_at.strftime('%d/%m/%Y') }}</div>
-                                    <div style="font-size: 0.72rem;">{{ issue.created_at.strftime('%H:%M น.') }}</div>
+                                <td style="color: var(--text-muted);">
+                                    {{ issue.created_at.strftime('%d/%m/%Y') }}
                                 </td>
 
-                                <!-- Reporter Info -->
-                                <td>
-                                    <div style="font-weight: 600; color: var(--text-main); font-size: 0.88rem;">
-                                        {{ issue.user.full_name }}
-                                    </div>
-                                    <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 0.15rem;">
-                                        <span class="badge {{ issue.user.role_badge_class }}" style="font-size: 0.65rem; padding: 0.1rem 0.35rem;">{{ issue.user.role_display }}</span>
-                                        {{ issue.user.student_or_citizen_id }}
-                                    </div>
-                                    {% if issue.contact_info %}
-                                        <div style="font-size: 0.74rem; color: var(--accent-blue); margin-top: 0.2rem;">
-                                            📞 {{ issue.contact_info }}
-                                        </div>
-                                    {% endif %}
+                                <!-- Reporter Name -->
+                                <td style="font-weight: 600; color: var(--text-main);">
+                                    {{ issue.user.full_name }}
                                 </td>
 
                                 <!-- Category -->
                                 <td>
-                                    <span class="badge {{ issue.category_badge_class }}" style="font-size: 0.72rem; white-space: nowrap;">
+                                    <span class="badge {{ issue.category_badge_class }}" style="font-size: 0.72rem;">
                                         {{ issue.category_display }}
                                     </span>
                                 </td>
 
-                                <!-- Title, Description, Equipment -->
+                                <!-- Title only (details inside modal) -->
                                 <td>
-                                    <div style="font-weight: 700; color: var(--text-main); font-size: 0.88rem; margin-bottom: 0.25rem;">
+                                    <span class="cell-truncate" style="font-weight: 600; color: var(--text-main);" title="{{ issue.title }}">
                                         {{ issue.title }}
-                                    </div>
-                                    {% if issue.equipment %}
-                                        <div style="font-size: 0.76rem; color: var(--text-muted); margin-bottom: 0.3rem;">
-                                            <span>🛠️ อุปกรณ์:</span> 
-                                            <span style="font-weight: 600; color: var(--primary);">{{ issue.equipment.equipment_code }}</span> 
-                                            {{ issue.equipment.name }}
-                                        </div>
-                                    {% endif %}
-                                    <div style="font-size: 0.8rem; color: var(--text-body); max-height: 2.8em; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.4;">
-                                        {{ issue.description }}
-                                    </div>
-                                </td>
-
-                                <!-- Photo Thumbnail -->
-                                <td style="text-align: center;">
-                                    {% if issue.image_path %}
-                                        <button type="button" 
-                                                class="btn btn-secondary btn-sm" 
-                                                style="padding: 0.25rem 0.4rem; font-size: 0.75rem;" 
-                                                onclick="openImageLightbox('{{ url_for('static', filename=issue.image_path) }}', '{{ issue.title|e }}')" 
-                                                title="คลิกดูรูปถ่ายแนบ">
-                                            📷 ดูรูป
-                                        </button>
-                                    {% else %}
-                                        <span style="color: var(--text-muted); font-size: 0.75rem;">-</span>
-                                    {% endif %}
+                                    </span>
                                 </td>
 
                                 <!-- Status Badge -->
-                                <td style="text-align: center;">
+                                <td>
                                     <span class="badge {{ issue.status_badge_class }}" style="font-size: 0.76rem; padding: 0.25rem 0.55rem;">
                                         {{ issue.status_display }}
                                     </span>
                                 </td>
 
-                                <!-- Admin Response Snippet -->
-                                <td style="font-size: 0.8rem; line-height: 1.4;">
-                                    {% if issue.admin_response %}
-                                        <div style="color: var(--success); font-weight: 600; font-size: 0.74rem;">✓ ตอบกลับแล้ว:</div>
-                                        <div style="color: var(--text-main); font-size: 0.78rem; max-height: 2.8em; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;">
-                                            {{ issue.admin_response }}
-                                        </div>
-                                        {% if issue.resolver %}
-                                            <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 0.15rem;">
-                                                โดย {{ issue.resolver.first_name }}
-                                            </div>
-                                        {% endif %}
-                                    {% else %}
-                                        <span style="color: var(--text-muted); font-size: 0.76rem;">ยังไม่มีการตอบกลับ</span>
-                                    {% endif %}
-                                </td>
-
                                 <!-- Action Buttons -->
                                 <td style="text-align: right;">
-                                    <div style="display: flex; gap: 0.35rem; justify-content: flex-end; align-items: center;">
+                                    <div style="display: inline-flex; gap: 0.35rem; justify-content: flex-end; align-items: center;">
                                         <button type="button" 
                                                 class="btn btn-primary btn-sm" 
                                                 style="padding: 0.3rem 0.6rem; font-size: 0.75rem;"
@@ -322,7 +266,7 @@
 
 <!-- Modal: ตรวจสอบและตอบกลับปัญหา (Issue Management Modal) -->
 <div class="modal-backdrop" id="issueModal">
-    <div class="modal-box" style="max-width: 680px; width: 95%;">
+    <div class="modal-box">
         <div class="modal-header">
             <h2 class="modal-title" style="display: flex; align-items: center; gap: 0.5rem; font-size: 1.05rem;">
                 <span>💬</span> 
@@ -333,7 +277,7 @@
         </div>
 
         <form id="issueUpdateForm" method="POST" action="">
-            <div class="modal-body" style="max-height: calc(85vh - 140px); overflow-y: auto; padding: 1.25rem;">
+            <div class="modal-body">
                 <!-- Reporter & Summary Box -->
                 <div style="background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 0.9rem 1rem; margin-bottom: 1.25rem; font-size: 0.84rem; line-height: 1.6;">
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.5rem;">
@@ -419,7 +363,7 @@
 
 <!-- Modal: แก้ไขข้อมูลการติดต่อที่แสดงให้ผู้ใช้งานเห็น (Contact Info Settings Modal) -->
 <div class="modal-backdrop" id="contactModal">
-    <div class="modal-box" style="max-width: 600px; width: 95%;">
+    <div class="modal-box">
         <div class="modal-header">
             <h2 class="modal-title" style="display: flex; align-items: center; gap: 0.5rem; font-size: 1.05rem;">
                 <span>⚙️</span> 

@@ -266,8 +266,29 @@ class PurchaseOrderItem(db.Model):
     unit_price = db.Column(db.Float, default=0.0, nullable=False)
     total_price = db.Column(db.Float, default=0.0, nullable=False)
     notes = db.Column(db.String(255), nullable=True)
+    received_quantity = db.Column(db.Integer, nullable=True)
+    status = db.Column(db.String(20), default='pending', nullable=False)  # 'pending', 'received', 'cancelled'
+    cancel_reason = db.Column(db.String(255), nullable=True)
 
     equipment = db.relationship('Equipment', backref='po_items')
+
+    @property
+    def status_display(self):
+        mapping = {
+            'pending': 'รอรับพัสดุ',
+            'received': 'ตรวจรับแล้ว',
+            'cancelled': 'ยกเลิกแล้ว'
+        }
+        return mapping.get(self.status, self.status)
+
+    @property
+    def status_badge_class(self):
+        mapping = {
+            'pending': 'badge-warning',
+            'received': 'badge-success',
+            'cancelled': 'badge-danger'
+        }
+        return mapping.get(self.status, 'badge-secondary')
 
     def to_dict(self):
         return {
@@ -276,6 +297,9 @@ class PurchaseOrderItem(db.Model):
             'item_name': self.item_name,
             'item_code': self.item_code or '',
             'quantity': self.quantity,
+            'received_quantity': self.received_quantity,
+            'status': self.status,
+            'cancel_reason': self.cancel_reason or '',
             'unit': self.unit or 'ชิ้น',
             'unit_price': self.unit_price,
             'total_price': self.total_price,
@@ -373,7 +397,44 @@ class BorrowRequest(db.Model):
     approved_by = db.Column(db.Integer, db.ForeignKey('users.user_id'), nullable=True)
 
     approver = db.relationship('User', foreign_keys=[approved_by], backref='approved_requests')
-    borrowing = db.relationship('Borrowing', backref='borrow_request', uselist=False, lazy=True)
+    items = db.relationship('BorrowRequestItem', backref='borrow_request', lazy=True, cascade='all, delete-orphan')
+    borrowings = db.relationship('Borrowing', backref='borrow_request', lazy=True)
+
+    @property
+    def borrowing(self):
+        """เข้ากันได้กับหน้าหรือส่วนเดิมที่อ้างอิงรายการยืมเดี่ยว"""
+        return self.borrowings[0] if self.borrowings else None
+
+    @property
+    def status_display(self):
+        mapping = {
+            'pending': 'รออนุมัติ',
+            'approved': 'อนุมัติแล้ว',
+            'rejected': 'ไม่อนุมัติ'
+        }
+        return mapping.get(self.status, self.status)
+
+    @property
+    def status_badge_class(self):
+        mapping = {
+            'pending': 'badge-warning',
+            'approved': 'badge-success',
+            'rejected': 'badge-danger'
+        }
+        return mapping.get(self.status, 'badge-secondary')
+
+
+class BorrowRequestItem(db.Model):
+    __tablename__ = 'borrow_request_items'
+    item_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    request_id = db.Column(db.Integer, db.ForeignKey('borrow_requests.request_id'), nullable=False, index=True)
+    equipment_id = db.Column(db.Integer, db.ForeignKey('equipment.equipment_id'), nullable=False)
+    quantity = db.Column(db.Integer, nullable=False, default=1)
+    approved_quantity = db.Column(db.Integer, nullable=True)
+    status = db.Column(db.String(20), default='pending', nullable=False)  # 'pending', 'approved', 'rejected'
+    rejection_reason = db.Column(db.String(255), nullable=True)
+
+    equipment = db.relationship('Equipment')
 
     @property
     def status_display(self):
@@ -406,6 +467,11 @@ class Borrowing(db.Model):
     status = db.Column(db.String(20), default='borrowed', nullable=False)  # 'borrowed', 'returned', 'overdue'
 
     return_record = db.relationship('ReturnRecord', backref='borrowing', uselist=False, lazy=True)
+    details = db.relationship('BorrowingDetail', backref='borrowing', lazy=True, cascade='all, delete-orphan')
+
+    @property
+    def detail(self):
+        return self.details[0] if self.details else None
 
     @property
     def is_overdue(self):
@@ -434,6 +500,51 @@ class Borrowing(db.Model):
             'overdue': 'badge-danger'
         }
         return mapping.get(self.status, 'badge-secondary')
+
+
+class BorrowingDetail(db.Model):
+    """ตารางรายละเอียดการยืมวัสดุ/ครุภัณฑ์ เชื่อมโยง borrowings, borrow_requests, borrow_request_items, equipment, users และ returns"""
+    __tablename__ = 'borrowing_details'
+    detail_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    borrow_id = db.Column(db.Integer, db.ForeignKey('borrowings.borrow_id'), nullable=False, index=True)
+    request_id = db.Column(db.Integer, db.ForeignKey('borrow_requests.request_id'), nullable=False, index=True)
+    request_item_id = db.Column(db.Integer, db.ForeignKey('borrow_request_items.item_id'), nullable=True, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.user_id'), nullable=False, index=True)
+    equipment_id = db.Column(db.Integer, db.ForeignKey('equipment.equipment_id'), nullable=False, index=True)
+    approved_by = db.Column(db.Integer, db.ForeignKey('users.user_id'), nullable=True)
+    return_id = db.Column(db.Integer, db.ForeignKey('returns.return_id'), nullable=True)
+
+    borrower_name = db.Column(db.String(200), nullable=False)
+    equipment_code = db.Column(db.String(50), nullable=False)
+    equipment_name = db.Column(db.String(150), nullable=False)
+    quantity = db.Column(db.Integer, default=1, nullable=False)
+    returned_quantity = db.Column(db.Integer, default=0, nullable=False)
+    borrow_date = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    due_date = db.Column(db.DateTime, nullable=False)
+    return_date = db.Column(db.DateTime, nullable=True)
+    status = db.Column(db.String(20), default='borrowed', nullable=False)  # 'borrowed', 'returned', 'overdue'
+    condition_status = db.Column(db.String(20), nullable=True)
+    purpose = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    borrow_request = db.relationship('BorrowRequest', foreign_keys=[request_id], backref='borrowing_details')
+    request_item = db.relationship('BorrowRequestItem', foreign_keys=[request_item_id], backref='borrowing_details')
+    user = db.relationship('User', foreign_keys=[user_id], backref='borrowing_details')
+    equipment = db.relationship('Equipment', foreign_keys=[equipment_id], backref='borrowing_details')
+    approver = db.relationship('User', foreign_keys=[approved_by], backref='approved_borrowing_details')
+    return_record = db.relationship('ReturnRecord', foreign_keys=[return_id], backref='borrowing_detail')
+
+    @property
+    def status_display(self):
+        if self.status == 'borrowed' and datetime.utcnow() > self.due_date:
+            return 'เกินกำหนดคืน'
+        mapping = {
+            'borrowed': 'กำลังยืม',
+            'returned': 'คืนแล้ว',
+            'overdue': 'เกินกำหนดคืน'
+        }
+        return mapping.get(self.status, self.status)
 
 
 class ReturnRecord(db.Model):
@@ -480,6 +591,19 @@ class Fine(db.Model):
     @property
     def status_badge_class(self):
         return 'badge-success' if self.payment_status == 'paid' else 'badge-danger'
+
+
+class AuditLog(db.Model):
+    __tablename__ = 'audit_logs'
+    audit_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey('users.user_id'), nullable=True)
+    action = db.Column(db.String(80), nullable=False)
+    entity_type = db.Column(db.String(80), nullable=False)
+    entity_id = db.Column(db.String(80), nullable=True)
+    details = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    actor = db.relationship('User', foreign_keys=[actor_id], backref='audit_events')
 
 
 class Maintenance(db.Model):
@@ -613,5 +737,3 @@ class SystemSetting(db.Model):
             if description:
                 item.description = description
         return item
-
-

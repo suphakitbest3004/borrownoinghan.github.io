@@ -137,10 +137,6 @@
                                 <span style="color: var(--primary); font-weight: 500;">
                                     {{ item.equipment.equipment_code }} - {{ item.equipment.name }}
                                 </span>
-                                <br>
-                                <span style="font-size: 0.8rem; color: var(--text-tertiary);">
-                                    (คงเหลือปัจจุบัน: {{ item.equipment.available_quantity }}/{{ item.equipment.total_quantity }})
-                                </span>
                             {% else %}
                                 <span style="color: var(--text-tertiary);">- ไม่ได้ผูก -</span>
                             {% endif %}

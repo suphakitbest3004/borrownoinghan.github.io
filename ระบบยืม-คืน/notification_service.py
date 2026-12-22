@@ -89,12 +89,19 @@ def send_notification(user, title, message, notif_type='info', channels=None):
 
 def notify_request_approved(request_obj, staff_user):
     title = "✅ คำขอยืมของคุณได้รับการอนุมัติแล้ว"
+    items = request_obj.items or []
+    item_lines = items or [request_obj]
+    item_text = "\n".join(
+        f"• {item.equipment.name} จำนวน {item.quantity} ชิ้น"
+        for item in item_lines
+    )
+    locations = sorted({item.equipment.location.location_name for item in item_lines if item.equipment.location})
     message = (
-        f"คำขอยืมรหัส #{request_obj.request_id} รายการ: {request_obj.equipment.name} "
-        f"จำนวน {request_obj.quantity} ชิ้น ได้รับการอนุมัติเรียบร้อยแล้ว "
+        f"คำขอยืมรหัส #{request_obj.request_id} ได้รับการอนุมัติทั้งชุดแล้ว\n"
+        f"รายการอุปกรณ์:\n{item_text}\n"
         f"โดยเจ้าหน้าที่: {staff_user.full_name}\n"
         f"กำหนดส่งคืนภายใน: {request_obj.expected_return_date.strftime('%d/%m/%Y %H:%M น.')}\n"
-        f"กรุณาติดต่อรับอุปกรณ์ที่ {request_obj.equipment.location.location_name}"
+        f"กรุณาติดต่อรับอุปกรณ์ที่: {', '.join(locations) if locations else request_obj.equipment.location.location_name}"
     )
     return send_notification(request_obj.user, title, message, notif_type='approval')
 
@@ -102,9 +109,15 @@ def notify_request_approved(request_obj, staff_user):
 def notify_request_rejected(request_obj, staff_user, reason):
     title = "❌ คำขอยืมของคุณไม่ได้รับการอนุมัติ"
     reason_text = f"เนื่องจาก: {reason}" if reason else "เนื่องจากความพร้อมของอุปกรณ์หรือเหตุผลของเจ้าหน้าที่"
+    items = request_obj.items or []
+    item_lines = items or [request_obj]
+    item_text = "\n".join(
+        f"• {item.equipment.name} จำนวน {item.quantity} ชิ้น"
+        for item in item_lines
+    )
     message = (
-        f"คำขอยืมรหัส #{request_obj.request_id} รายการ: {request_obj.equipment.name} "
-        f"จำนวน {request_obj.quantity} ชิ้น ไม่ได้รับการอนุมัติ\n"
+        f"คำขอยืมรหัส #{request_obj.request_id} (ทั้งหมด {len(item_lines)} รายการ) ไม่ได้รับการอนุมัติ\n"
+        f"{item_text}\n"
         f"พิจารณาโดย: {staff_user.full_name}\n"
         f"{reason_text}\n"
         f"สอบถามเพิ่มเติมได้ที่ห้องพัสดุวิทยาลัยการอาชีพหนองหาน"

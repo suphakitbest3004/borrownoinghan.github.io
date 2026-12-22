@@ -194,6 +194,43 @@ CREATE TABLE `returns` (
   CONSTRAINT `fk_returns_receiver` FOREIGN KEY (`received_by`) REFERENCES `users` (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE `borrowing_details` (
+  `detail_id` INT NOT NULL AUTO_INCREMENT,
+  `borrow_id` INT NOT NULL,
+  `request_id` INT NOT NULL,
+  `request_item_id` INT NULL,
+  `user_id` INT NOT NULL,
+  `equipment_id` INT NOT NULL,
+  `approved_by` INT NULL,
+  `return_id` INT NULL,
+  `borrower_name` VARCHAR(200) NOT NULL,
+  `equipment_code` VARCHAR(50) NOT NULL,
+  `equipment_name` VARCHAR(150) NOT NULL,
+  `quantity` INT NOT NULL DEFAULT 1,
+  `returned_quantity` INT NOT NULL DEFAULT 0,
+  `borrow_date` DATETIME NOT NULL,
+  `due_date` DATETIME NOT NULL,
+  `return_date` DATETIME NULL,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'borrowed',
+  `condition_status` VARCHAR(20) NULL,
+  `purpose` VARCHAR(255) NULL,
+  `created_at` DATETIME NULL,
+  `updated_at` DATETIME NULL,
+  PRIMARY KEY (`detail_id`),
+  KEY `ix_borrowing_details_borrow_id` (`borrow_id`),
+  KEY `ix_borrowing_details_request_id` (`request_id`),
+  KEY `ix_borrowing_details_request_item_id` (`request_item_id`),
+  KEY `ix_borrowing_details_user_id` (`user_id`),
+  KEY `ix_borrowing_details_equipment_id` (`equipment_id`),
+  CONSTRAINT `fk_bd_borrowing` FOREIGN KEY (`borrow_id`) REFERENCES `borrowings` (`borrow_id`),
+  CONSTRAINT `fk_bd_request` FOREIGN KEY (`request_id`) REFERENCES `borrow_requests` (`request_id`),
+  CONSTRAINT `fk_bd_request_item` FOREIGN KEY (`request_item_id`) REFERENCES `borrow_request_items` (`item_id`),
+  CONSTRAINT `fk_bd_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`user_id`),
+  CONSTRAINT `fk_bd_equipment` FOREIGN KEY (`equipment_id`) REFERENCES `equipment` (`equipment_id`),
+  CONSTRAINT `fk_bd_approver` FOREIGN KEY (`approved_by`) REFERENCES `users` (`user_id`),
+  CONSTRAINT `fk_bd_return` FOREIGN KEY (`return_id`) REFERENCES `returns` (`return_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `fines` (
   `fine_id` INT NOT NULL AUTO_INCREMENT,
   `return_id` INT NOT NULL,

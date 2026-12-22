@@ -1,13 +1,29 @@
 import io
+import atexit
+import shutil
+import tempfile
+import time
+from pathlib import Path
 from app import create_app
 from models import (
-    db, User, Equipment, Category, BorrowRequest, Notification,
-    PurchaseOrder, GoodsReceipt, GoodsReceiptItem
+    db, User, Equipment, Category, BorrowRequest, Borrowing, Notification,
+    PurchaseOrder, GoodsReceipt, GoodsReceiptItem, AuditLog
 )
 
 def run_tests():
-    app = create_app()
-    app.config['TESTING'] = True
+    test_root = tempfile.mkdtemp(prefix='borrow-return-test-')
+    atexit.register(shutil.rmtree, test_root, ignore_errors=True)
+    source_db = Path(__file__).with_name('inventory.db')
+    test_db = Path(test_root) / 'inventory-test.db'
+    if source_db.exists():
+        shutil.copy2(source_db, test_db)
+    upload_dir = Path(test_root) / 'uploads'
+    upload_dir.mkdir()
+    app = create_app({
+        'TESTING': True,
+        'SQLALCHEMY_DATABASE_URI': f"sqlite:///{test_db.as_posix()}",
+        'UPLOAD_FOLDER': str(upload_dir),
+    })
     client = app.test_client()
 
     with app.app_context():
@@ -186,10 +202,11 @@ def run_tests():
         po_items_data = res.get_json()
         assert len(po_items_data['items']) > 0
 
-        # Submit new Purchase Order
+        # Submit a uniquely named Purchase Order so reruns never collide with test records.
+        test_po_number = f'PO-TEST-{int(time.time() * 1000)}'
         res = client.post('/admin/purchases/new', data={
             'supplier_id': test_sup.supplier_id,
-            'po_number': 'PO-TEST-2026-999',
+            'po_number': test_po_number,
             'order_date': '2026-10-13',
             'expected_delivery_date': '2026-10-20',
             'note': 'ทดสอบสร้างใบสั่งซื้อระบบใหม่',
@@ -202,8 +219,8 @@ def run_tests():
             'notes[]': ['ห้องแล็บ 1', 'สำรองใช้งาน']
         }, follow_redirects=True)
         assert res.status_code == 200
-        assert 'PO-TEST-2026-999'.encode('utf-8') in res.data
-        created_po = PurchaseOrder.query.filter_by(po_number='PO-TEST-2026-999').first()
+        assert test_po_number.encode('utf-8') in res.data
+        created_po = PurchaseOrder.query.filter_by(po_number=test_po_number).first()
         assert created_po is not None
         assert len(created_po.items) == 2
         assert created_po.total_amount == (2 * 4800.0 + 3 * 3450.0)
@@ -280,7 +297,76 @@ def run_tests():
                 assert eq_target.available_quantity == target_qty_before - first_item.quantity
             print(f"✓ Test 20: Delete receipt ({gr_num}) & inventory rollback verification succeeded.")
 
-    print("\n🎉 ALL 20 TESTS PASSED SUCCESSFULLY! The system conforms 100% to specifications.")
+        # 21. Regression: one valid login anti-bot token is accepted once.
+        app.config['TESTING'] = False
+        auth_client = app.test_client()
+        with auth_client.session_transaction() as sess:
+            sess['_bot_guard_login'] = {'token': 'one-use-token', 'issued_at': time.time() - 2}
+            sess['captcha_code'] = 'ABCDE'
+            sess['captcha_ts'] = time.time() - 2
+        auth_res = auth_client.post('/login', data={
+            '_bot_token': 'one-use-token', 'captcha_code': 'ABCDE',
+            'website_url': '', 'email': 'missing-user@example.invalid', 'password': 'wrong-password'
+        })
+        assert auth_res.status_code == 200
+        app.config['TESTING'] = True
+        print("✓ Test 21: Valid one-time CAPTCHA token reaches normal credential validation.")
+
+        # 22. Audit history page and equipment QR endpoint.
+        assert AuditLog.query.count() > 0
+        audit_res = client.get('/admin/audit-logs')
+        assert audit_res.status_code == 200
+        qr_equipment = Equipment.query.first()
+        qr_res = client.get(f'/admin/equipment/{qr_equipment.equipment_id}/qr.svg')
+        assert qr_res.status_code == 200
+        assert b'<svg' in qr_res.data
+        print("✓ Test 22: Audit history and generated equipment QR load successfully.")
+
+        # 23. Server-side CSV export keeps selected filters and emits Excel-friendly UTF-8 BOM.
+        report_res = client.get('/admin/reports/borrow-return')
+        assert report_res.status_code == 200
+        csv_res = client.get('/admin/reports/borrow-return?type=all&department=&start_date=2000-01-01&end_date=2099-12-31&format=csv')
+        assert csv_res.status_code == 200
+        assert csv_res.data.startswith(b'\xef\xbb\xbf')
+        assert 'attachment; filename=borrow-return-2000-01-01-2099-12-31.csv' in csv_res.headers['Content-Disposition']
+        print("✓ Test 23: Filtered server-side CSV export succeeds.")
+
+        # 24. One request can include multiple equipment; approving it updates every stock line.
+        multi_items = Equipment.query.filter(
+            Equipment.status == 'available', Equipment.available_quantity > 0
+        ).order_by(Equipment.equipment_id.asc()).limit(2).all()
+        assert len(multi_items) == 2
+        stock_before = {item.equipment_id: item.available_quantity for item in multi_items}
+        multi_client = app.test_client()
+        multi_client.post('/login', data={'quick_role': 'student'})
+        multi_page = multi_client.get('/catalog')
+        assert multi_page.status_code == 200
+        assert 'เพิ่มรายการ'.encode('utf-8') in multi_page.data
+        assert 'borrowAddItemSelect'.encode('utf-8') in multi_page.data
+        multi_res = multi_client.post('/borrow/request', data={
+            'equipment_ids[]': [str(item.equipment_id) for item in multi_items],
+            'quantities[]': ['1', '2'],
+            'expected_return_date': '2027-01-10',
+            'purpose': 'ทดสอบคำขอที่มีหลายอุปกรณ์'
+        }, follow_redirects=True)
+        assert multi_res.status_code == 200
+        multi_request = BorrowRequest.query.order_by(BorrowRequest.request_id.desc()).first()
+        assert len(multi_request.items) == 2
+        assert sum(line.quantity for line in multi_request.items) == 3
+        staff_client = app.test_client()
+        staff_client.post('/login', data={'quick_role': 'staff'})
+        approve_res = staff_client.post(f'/admin/requests/{multi_request.request_id}/approve', follow_redirects=True)
+        assert approve_res.status_code == 200
+        assert multi_request.status == 'approved'
+        assert Borrowing.query.filter_by(request_id=multi_request.request_id).count() == 2
+        for item in multi_items:
+            db.session.refresh(item)
+        assert multi_items[0].available_quantity == stock_before[multi_items[0].equipment_id] - 1
+        assert multi_items[1].available_quantity == stock_before[multi_items[1].equipment_id] - 2
+        assert staff_client.get('/admin/requests?status=approved').status_code == 200
+        print("✓ Test 24: Multi-equipment request, approval, item list, and stock updates succeed.")
+
+    print("\n🎉 ALL TESTS PASSED SUCCESSFULLY!")
 
 if __name__ == '__main__':
     run_tests()

@@ -222,3 +222,63 @@ function prepareReturnModal(borrowId, borrowerName, equipmentName, borrowDate, d
 
     openModal('returnModal');
 }
+
+// ==========================================================================
+// SCROLL-EXPANSION PAGE TRANSITION (เปลี่ยนหน้าอย่างนุ่มนวลโดยคงเนื้อหาเดิมครบ)
+// ==========================================================================
+(function initScrollExpandNavigation() {
+    const overlay = document.getElementById('pageExpandTransition');
+    const titleEl = document.getElementById('pageExpandTitle');
+    let isNavigating = false;
+
+    function resetTransitionState() {
+        isNavigating = false;
+        if (overlay) {
+            overlay.classList.remove('is-leaving');
+        }
+    }
+
+    window.addEventListener('pageshow', resetTransitionState);
+    document.addEventListener('DOMContentLoaded', () => {
+        resetTransitionState();
+        setTimeout(() => {
+            document.body.classList.remove('page-entering');
+        }, 450);
+    });
+
+    document.addEventListener('click', (event) => {
+        if (event.defaultPrevented || isNavigating) return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+        const link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+        if (!link) return;
+
+        const href = link.getAttribute('href') || '';
+        if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:') || href.startsWith('tel:')) return;
+        if (link.hasAttribute('download') || (link.getAttribute('target') && link.getAttribute('target') !== '_self')) return;
+        if (link.dataset.noTransition === 'true') return;
+
+        let targetUrl;
+        try {
+            targetUrl = new URL(href, window.location.origin);
+        } catch {
+            return;
+        }
+        if (targetUrl.origin !== window.location.origin) return;
+        if (targetUrl.href === window.location.href) return;
+
+        if (!overlay) return;
+        event.preventDefault();
+        isNavigating = true;
+
+        if (titleEl) {
+            const label = (link.getAttribute('title') || link.textContent || '').replace(/\s+/g, ' ').trim();
+            titleEl.textContent = label && label.length <= 42 ? label : 'ระบบบริการยืม-คืนวัสดุและครุภัณฑ์';
+        }
+
+        overlay.classList.add('is-leaving');
+        setTimeout(() => {
+            window.location.href = targetUrl.href;
+        }, 260);
+    });
+})();

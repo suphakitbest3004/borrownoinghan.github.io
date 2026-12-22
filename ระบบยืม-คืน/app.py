@@ -1,5 +1,8 @@
 import os
 import re
+import csv
+import io
+import json
 from pathlib import Path
 from datetime import datetime, timedelta
 from functools import wraps
@@ -9,13 +12,14 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 from dotenv import load_dotenv
+from sqlalchemy import inspect as sa_inspect, text
 from sqlalchemy.engine import URL
 
 from models import (
     db, User, Category, Location, FineRate, Supplier, SupplierProduct,
-    Equipment, BorrowRequest, Borrowing, ReturnRecord, Fine,
+    Equipment, BorrowRequest, BorrowRequestItem, Borrowing, BorrowingDetail, ReturnRecord, Fine,
     Maintenance, Notification, PurchaseOrder, PurchaseOrderItem,
-    GoodsReceipt, GoodsReceiptItem, IssueReport, SystemSetting
+    GoodsReceipt, GoodsReceiptItem, IssueReport, SystemSetting, AuditLog
 )
 import notification_service
 import chatbot_service
@@ -36,13 +40,15 @@ ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'webp', 'svg'}
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
-def create_app():
+def create_app(test_config=None):
     app = Flask(__name__)
     base_dir = os.path.dirname(os.path.abspath(__file__))
     app.config['SECRET_KEY'] = get_or_create_secret_key(base_dir)
     app.config['SESSION_COOKIE_HTTPONLY'] = True
     app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
     app.config['SESSION_COOKIE_SECURE'] = os.environ.get('FLASK_HTTPS', '').lower() == 'true'
+    # Refresh edited Jinja templates without enabling Flask's interactive debugger.
+    app.config['TEMPLATES_AUTO_RELOAD'] = True
     auth_rate_limiter = SlidingRateLimiter(max_attempts=5, window_seconds=300, lockout_seconds=180)
     
     # -------------------------------------------------------------
@@ -50,6 +56,8 @@ def create_app():
     # -------------------------------------------------------------
     is_vercel = bool(os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV'))
     DB_TYPE = os.environ.get('DB_TYPE', 'mysql').lower()  # กำหนด 'mysql' หรือ 'sqlite'
+    if test_config and test_config.get('SQLALCHEMY_DATABASE_URI', '').startswith('sqlite:'):
+        DB_TYPE = 'sqlite'
     MYSQL_HOST = os.environ.get('MYSQL_HOST', '127.0.0.1')
     MYSQL_PORT = int(os.environ.get('MYSQL_PORT', 3306))
     MYSQL_USER = os.environ.get('MYSQL_USER', 'root')
@@ -74,7 +82,7 @@ def create_app():
         db_path = tmp_db
     engine_options = {'pool_pre_ping': True}
 
-    if os.environ.get('DATABASE_URL'):
+    if os.environ.get('DATABASE_URL') and not (test_config and test_config.get('SQLALCHEMY_DATABASE_URI', '').startswith('sqlite:')):
         from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
         raw_db_url = os.environ.get('DATABASE_URL', '').strip()
         if raw_db_url.startswith('postgres://'):
@@ -133,11 +141,129 @@ def create_app():
     else:
         app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
     app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16 MB max
+    if test_config:
+        app.config.update(test_config)
 
     db.init_app(app)
 
+    def _sync_borrowing_detail(borrowing, req_item=None, return_record=None, approved_by=None):
+        """Create or synchronize a BorrowingDetail row linked to borrowings and related tables."""
+        if not borrowing or not borrowing.borrow_id:
+            return None
+        req = borrowing.borrow_request or (BorrowRequest.query.get(borrowing.request_id) if borrowing.request_id else None)
+        user_obj = borrowing.user or (User.query.get(borrowing.user_id) if borrowing.user_id else None)
+        eq_obj = borrowing.equipment or (Equipment.query.get(borrowing.equipment_id) if borrowing.equipment_id else None)
+        if req_item is None and borrowing.request_id and borrowing.equipment_id:
+            req_item = BorrowRequestItem.query.filter_by(
+                request_id=borrowing.request_id,
+                equipment_id=borrowing.equipment_id
+            ).first()
+        ret_obj = return_record or borrowing.return_record
+
+        detail = BorrowingDetail.query.filter_by(borrow_id=borrowing.borrow_id).first()
+        if not detail:
+            detail = BorrowingDetail(borrow_id=borrowing.borrow_id)
+            db.session.add(detail)
+
+        detail.request_id = borrowing.request_id
+        detail.request_item_id = req_item.item_id if req_item else detail.request_item_id
+        detail.user_id = borrowing.user_id
+        detail.equipment_id = borrowing.equipment_id
+        detail.approved_by = approved_by if approved_by is not None else (req.approved_by if req else detail.approved_by)
+        detail.return_id = ret_obj.return_id if ret_obj else detail.return_id
+        detail.borrower_name = user_obj.full_name if user_obj else (detail.borrower_name or '-')
+        detail.equipment_code = eq_obj.equipment_code if eq_obj else (detail.equipment_code or '-')
+        detail.equipment_name = eq_obj.name if eq_obj else (detail.equipment_name or '-')
+        detail.quantity = borrowing.quantity
+        detail.returned_quantity = borrowing.quantity if borrowing.status == 'returned' else 0
+        detail.borrow_date = borrowing.borrow_date or datetime.utcnow()
+        detail.due_date = borrowing.due_date
+        detail.return_date = ret_obj.return_date if ret_obj else detail.return_date
+        detail.status = borrowing.status
+        detail.condition_status = ret_obj.condition_status if ret_obj else detail.condition_status
+        detail.purpose = (req.purpose or '')[:255] if req else detail.purpose
+        return detail
+
     with app.app_context():
         db.create_all()
+        # Ensure per-item approval/rejection columns exist on borrow_request_items
+        try:
+            inspector = sa_inspect(db.engine)
+            bri_cols = {col['name'] for col in inspector.get_columns('borrow_request_items')}
+            added_status_col = False
+            with db.engine.begin() as conn:
+                if 'approved_quantity' not in bri_cols:
+                    conn.execute(text("ALTER TABLE borrow_request_items ADD COLUMN approved_quantity INTEGER NULL"))
+                if 'status' not in bri_cols:
+                    conn.execute(text("ALTER TABLE borrow_request_items ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'pending'"))
+                    added_status_col = True
+                if 'rejection_reason' not in bri_cols:
+                    conn.execute(text("ALTER TABLE borrow_request_items ADD COLUMN rejection_reason VARCHAR(255) NULL"))
+            if added_status_col:
+                for req_row in BorrowRequest.query.filter(BorrowRequest.status.in_(['approved', 'rejected'])).all():
+                    borrowed_eq_ids = {b.equipment_id for b in (req_row.borrowings or [])}
+                    for item_row in (req_row.items or []):
+                        if req_row.status == 'rejected':
+                            item_row.status = 'rejected'
+                            item_row.approved_quantity = 0
+                            item_row.rejection_reason = req_row.rejection_reason
+                        elif not borrowed_eq_ids or item_row.equipment_id in borrowed_eq_ids:
+                            item_row.status = 'approved'
+                            item_row.approved_quantity = item_row.quantity
+                        else:
+                            item_row.status = 'rejected'
+                            item_row.approved_quantity = 0
+                db.session.commit()
+        except Exception as mig_err:
+            app.logger.warning(f"BorrowRequestItem column migration check skipped/warned: {mig_err}")
+        # Ensure per-item receive/cancel columns exist on purchase_order_items
+        try:
+            inspector = sa_inspect(db.engine)
+            poi_cols = {col['name'] for col in inspector.get_columns('purchase_order_items')}
+            added_poi_status = False
+            with db.engine.begin() as conn:
+                if 'received_quantity' not in poi_cols:
+                    conn.execute(text("ALTER TABLE purchase_order_items ADD COLUMN received_quantity INTEGER NULL"))
+                if 'status' not in poi_cols:
+                    conn.execute(text("ALTER TABLE purchase_order_items ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'pending'"))
+                    added_poi_status = True
+                if 'cancel_reason' not in poi_cols:
+                    conn.execute(text("ALTER TABLE purchase_order_items ADD COLUMN cancel_reason VARCHAR(255) NULL"))
+            if added_poi_status:
+                for po_row in PurchaseOrder.query.filter(PurchaseOrder.status.in_(['received', 'cancelled'])).all():
+                    for poi in (po_row.items or []):
+                        if po_row.status == 'received':
+                            poi.status = 'received'
+                            poi.received_quantity = poi.quantity
+                        else:
+                            poi.status = 'cancelled'
+                            poi.received_quantity = 0
+                db.session.commit()
+        except Exception as poi_err:
+            app.logger.warning(f"PurchaseOrderItem column migration check skipped/warned: {poi_err}")
+        # Keep legacy single-item requests visible as one-item multi-item requests.
+        legacy_requests = BorrowRequest.query.filter(~BorrowRequest.items.any()).all()
+        if legacy_requests:
+            db.session.add_all(BorrowRequestItem(
+                request_id=legacy_request.request_id,
+                equipment_id=legacy_request.equipment_id,
+                quantity=legacy_request.quantity,
+                status=legacy_request.status,
+                approved_quantity=(legacy_request.quantity if legacy_request.status == 'approved' else (0 if legacy_request.status == 'rejected' else None)),
+                rejection_reason=(legacy_request.rejection_reason if legacy_request.status == 'rejected' else None)
+            ) for legacy_request in legacy_requests)
+            db.session.commit()
+        # Backfill/sync borrowing_details for all existing borrowings
+        try:
+            synced_details = 0
+            for bw_row in Borrowing.query.order_by(Borrowing.borrow_id.asc()).all():
+                if not BorrowingDetail.query.filter_by(borrow_id=bw_row.borrow_id).first():
+                    _sync_borrowing_detail(bw_row)
+                    synced_details += 1
+            if synced_details:
+                db.session.commit()
+        except Exception as bd_err:
+            app.logger.warning(f"BorrowingDetail backfill skipped/warned: {bd_err}")
         # Bootstrap default admin & fine rate only when connecting to a brand-new empty DB
         if User.query.count() == 0:
             admin_user = User(
@@ -158,6 +284,16 @@ def create_app():
                     description='คิดอัตราค่าปรับ 100 บาทต่อวันเมื่อเลยกำหนดเวลาคืน'
                 ))
             db.session.commit()
+
+    def record_audit(action, entity_type, entity_id=None, details=None):
+        """เพิ่มบันทึกเหตุการณ์สำคัญใน transaction ปัจจุบัน"""
+        db.session.add(AuditLog(
+            actor_id=session.get('user_id'),
+            action=action,
+            entity_type=entity_type,
+            entity_id=str(entity_id) if entity_id is not None else None,
+            details=json.dumps(details, ensure_ascii=False, default=str) if details is not None else None
+        ))
 
     # -------------------------------------------------------------
     # SECURITY MIDDLEWARE: CLEAN URL ENFORCEMENT & SQLi GUARD
@@ -278,20 +414,6 @@ def create_app():
                 if demo_user:
                     session['user_id'] = demo_user.user_id
                     return redirect(url_for('profile' if demo_user.role in ['student', 'teacher'] else 'admin_requests'))
-
-            blocked, wait_secs = auth_rate_limiter.is_blocked(client_ip, 'login')
-            if blocked:
-                flash(f'มีการพยายามเข้าสู่ระบบผิดพลาดหลายครั้ง กรุณารออีก {wait_secs} วินาทีแล้วลองใหม่', 'danger')
-                return render_template('auth/login.html', bot_token=issue_bot_token(session, 'login')), 429
-
-            bot_ok, bot_err = verify_bot_guard(
-                session, 'login', request.form,
-                min_seconds=0.4, testing=bool(app.config.get('TESTING'))
-            )
-            if not bot_ok:
-                auth_rate_limiter.record_failure(client_ip, 'login')
-                flash(bot_err, 'danger')
-                return render_template('auth/login.html', bot_token=issue_bot_token(session, 'login')), 400
 
             email = request.form.get('email', '').strip().lower()
             password = request.form.get('password', '')
@@ -463,9 +585,188 @@ def create_app():
             query = query.join(Category).filter(Category.type == item_type)
 
         items = query.order_by(Equipment.name.asc()).all()
+        borrowable_items = Equipment.query.filter(
+            Equipment.status == 'available', Equipment.available_quantity > 0
+        ).order_by(Equipment.name.asc()).all()
         categories = Category.query.order_by(Category.category_name.asc()).all()
 
-        return render_template('catalog.html', items=items, categories=categories, search_query=search_query, selected_cat=cat_id, item_type=item_type)
+        return render_template('catalog.html', items=items, borrowable_items=borrowable_items,
+                               categories=categories, search_query=search_query,
+                               selected_cat=cat_id, item_type=item_type)
+
+    class _DisplayRequestItem:
+        """Read-only item projection for grouped borrow request display."""
+
+        def __init__(self, item_id, request_id, equipment_id, quantity, equipment,
+                     status='pending', approved_quantity=None, rejection_reason=None):
+            self.item_id = item_id
+            self.request_id = request_id
+            self.equipment_id = equipment_id
+            self.quantity = quantity
+            self.equipment = equipment
+            self.status = status or 'pending'
+            self.approved_quantity = approved_quantity
+            self.rejection_reason = rejection_reason
+
+        @property
+        def status_display(self):
+            mapping = {
+                'pending': 'รออนุมัติ',
+                'approved': 'อนุมัติแล้ว',
+                'rejected': 'ไม่อนุมัติ'
+            }
+            return mapping.get(self.status, self.status)
+
+        @property
+        def status_badge_class(self):
+            mapping = {
+                'pending': 'badge-warning',
+                'approved': 'badge-success',
+                'rejected': 'badge-danger'
+            }
+            return mapping.get(self.status, 'badge-secondary')
+
+    class _GroupedBorrowRequest:
+        """รวมคำขอยืมของผู้ใช้คนเดียวกันในวันเดียวกันและสถานะเดียวกันให้แสดงเป็นรายการเดียว"""
+
+        def __init__(self, group):
+            primary = group[0]
+            self._primary = primary
+            self.request_id = primary.request_id
+            self.request_ids = [r.request_id for r in group]
+            self.user_id = primary.user_id
+            self.user = primary.user
+            self.status = primary.status
+            self.approved_by = primary.approved_by
+            self.approver = getattr(primary, 'approver', None)
+
+            dates = [r.request_date for r in group if r.request_date]
+            self.request_date = max(dates) if dates else primary.request_date
+
+            due_dates = [r.expected_return_date for r in group if r.expected_return_date]
+            self.expected_return_date = max(due_dates) if due_dates else primary.expected_return_date
+
+            purposes = []
+            for r in group:
+                text = (r.purpose or '').strip()
+                if text and text not in purposes:
+                    purposes.append(text)
+            self.purpose = '; '.join(purposes)
+
+            reasons = []
+            for r in group:
+                text = (r.rejection_reason or '').strip()
+                if text and text not in reasons:
+                    reasons.append(text)
+            self.rejection_reason = '; '.join(reasons)
+
+            raw_items = []
+            for r in group:
+                if r.items:
+                    raw_items.extend(r.items)
+                else:
+                    raw_items.append(_DisplayRequestItem(
+                        item_id=None,
+                        request_id=r.request_id,
+                        equipment_id=r.equipment_id,
+                        quantity=r.quantity,
+                        equipment=r.equipment,
+                        status=r.status,
+                        approved_quantity=(r.quantity if r.status == 'approved' else (0 if r.status == 'rejected' else None)),
+                        rejection_reason=(r.rejection_reason if r.status == 'rejected' else None)
+                    ))
+
+            if primary.status == 'pending':
+                self.items = raw_items
+            else:
+                merged_items = {}
+                for item in raw_items:
+                    item_status = getattr(item, 'status', None) or primary.status
+                    item_reason = getattr(item, 'rejection_reason', None) or ''
+                    merge_key = (item.equipment_id, item_status, item_reason)
+                    if merge_key not in merged_items:
+                        merged_items[merge_key] = _DisplayRequestItem(
+                            item_id=getattr(item, 'item_id', None),
+                            request_id=item.request_id,
+                            equipment_id=item.equipment_id,
+                            quantity=item.quantity,
+                            equipment=item.equipment,
+                            status=item_status,
+                            approved_quantity=getattr(item, 'approved_quantity', None),
+                            rejection_reason=item_reason or None
+                        )
+                    else:
+                        merged_items[merge_key].quantity += item.quantity
+                        if merged_items[merge_key].approved_quantity is not None or getattr(item, 'approved_quantity', None) is not None:
+                            merged_items[merge_key].approved_quantity = (
+                                (merged_items[merge_key].approved_quantity or 0) +
+                                (getattr(item, 'approved_quantity', None) or 0)
+                            )
+                self.items = list(merged_items.values())
+
+            self.equipment_id = self.items[0].equipment_id if self.items else primary.equipment_id
+            self.equipment = self.items[0].equipment if self.items else primary.equipment
+            self.quantity = sum(i.quantity for i in self.items) if self.items else sum(r.quantity for r in group)
+
+            borrowings = []
+            for r in group:
+                if r.borrowings:
+                    borrowings.extend(r.borrowings)
+            self.borrowings = borrowings
+
+        def __getattr__(self, name):
+            return getattr(self._primary, name)
+
+    def _ensure_group_request_items(reqs):
+        """Ensure legacy requests inside a multi-request group have BorrowRequestItem rows."""
+        if len(reqs) <= 1:
+            return
+        added = False
+        for req in reqs:
+            if not req.items:
+                db.session.add(BorrowRequestItem(
+                    request_id=req.request_id,
+                    equipment_id=req.equipment_id,
+                    quantity=req.quantity
+                ))
+                added = True
+        if added:
+            db.session.commit()
+
+    def _group_requests_by_user_day(requests_list):
+        """Group BorrowRequest rows by (user_id, request calendar date, status)."""
+        grouped = {}
+        ordered_keys = []
+        for req in requests_list:
+            req_day = req.request_date.date() if req.request_date else None
+            key = (req.user_id, req_day, req.status)
+            if key not in grouped:
+                grouped[key] = []
+                ordered_keys.append(key)
+            grouped[key].append(req)
+
+        result = []
+        for key in ordered_keys:
+            group = grouped[key]
+            if len(group) == 1:
+                result.append(group[0])
+            else:
+                if key[2] == 'pending':
+                    _ensure_group_request_items(group)
+                result.append(_GroupedBorrowRequest(group))
+        return result
+
+    def _get_same_day_pending_group(borrow_req):
+        """Return all pending requests from the same user on the same calendar date."""
+        req_day = borrow_req.request_date.date() if borrow_req.request_date else None
+        candidates = BorrowRequest.query.filter_by(
+            user_id=borrow_req.user_id, status='pending'
+        ).order_by(BorrowRequest.request_date.asc()).all()
+        same_day = [
+            r for r in candidates
+            if (r.request_date.date() if r.request_date else None) == req_day
+        ]
+        return same_day or [borrow_req]
 
     # -------------------------------------------------------------
     # REQUIREMENT 1: USER PROFILE (ดูข้อมูลส่วนตัวของตนเอง)
@@ -478,16 +779,25 @@ def create_app():
             session.clear()
             return redirect(url_for('login'))
 
-        # User's borrow requests
-        requests_list = BorrowRequest.query.filter_by(user_id=user.user_id).order_by(BorrowRequest.request_date.desc()).all()
+        # User's borrow requests (grouped per day + status so same-day requests merge cleanly)
+        raw_requests = BorrowRequest.query.filter_by(user_id=user.user_id).order_by(BorrowRequest.request_date.desc()).all()
+        requests_list = _group_requests_by_user_day(raw_requests)
         
-        # User's active borrowings
+        # User's active borrowings (also grouped per borrow day for compact 2-step view)
         active_borrowings = Borrowing.query.filter_by(user_id=user.user_id).filter(
             Borrowing.status.in_(['borrowed', 'overdue'])
-        ).order_by(Borrowing.due_date.asc()).all()
+        ).order_by(Borrowing.borrow_date.desc(), Borrowing.due_date.asc()).all()
+        grouped_active_borrowings = _group_borrowings_by_user_day(active_borrowings)
 
-        # User's returned history
+        # User's returned history (grouped per return day like admin recent returns)
         history_borrowings = Borrowing.query.filter_by(user_id=user.user_id, status='returned').order_by(Borrowing.borrow_date.desc()).all()
+        user_returns = (
+            ReturnRecord.query.join(Borrowing)
+            .filter(Borrowing.user_id == user.user_id)
+            .order_by(ReturnRecord.return_date.desc())
+            .all()
+        )
+        grouped_history_returns = _group_returns_by_user_day(user_returns)
 
         # Stats
         stats = {
@@ -505,9 +815,12 @@ def create_app():
             user=user,
             requests_list=requests_list,
             active_borrowings=active_borrowings,
+            grouped_active_borrowings=grouped_active_borrowings,
             history_borrowings=history_borrowings,
+            grouped_history_returns=grouped_history_returns,
             stats=stats,
-            fine_per_day=fine_per_day
+            fine_per_day=fine_per_day,
+            cart_submitted=session.pop('borrow_request_submitted', False)
         )
 
     @app.route('/profile/update', methods=['POST'])
@@ -522,18 +835,45 @@ def create_app():
     @app.route('/borrow/request', methods=['POST'])
     @login_required
     def submit_borrow_request():
-        equipment_id = request.form.get('equipment_id', type=int)
-        quantity = request.form.get('quantity', 1, type=int)
+        equipment_ids = request.form.getlist('equipment_ids[]')
+        quantities = request.form.getlist('quantities[]')
+        # Preserve compatibility with existing clients that submit a single item.
+        if not equipment_ids:
+            equipment_ids = [request.form.get('equipment_id', '')]
+            quantities = [request.form.get('quantity', '1')]
         expected_days = request.form.get('expected_days', 3, type=int)
         expected_date_str = request.form.get('expected_return_date')
         purpose = request.form.get('purpose', '').strip()
 
-        equipment = Equipment.query.get_or_404(equipment_id)
-
-        # Validation: check available stock
-        if equipment.available_quantity < quantity or quantity < 1:
-            flash(f'จำนวนคงเหลือของ {equipment.name} ไม่เพียงพอสำหรับการยืม (คงเหลือ {equipment.available_quantity})', 'danger')
+        requested = {}
+        try:
+            for index, raw_id in enumerate(equipment_ids):
+                equipment_id = int(raw_id)
+                quantity = int(quantities[index]) if index < len(quantities) else 0
+                if equipment_id < 1 or quantity < 1:
+                    raise ValueError
+                requested[equipment_id] = requested.get(equipment_id, 0) + quantity
+        except (TypeError, ValueError):
+            flash('รายการอุปกรณ์หรือจำนวนที่ขอไม่ถูกต้อง กรุณาตรวจสอบแล้วลองใหม่', 'danger')
             return redirect(url_for('catalog'))
+
+        if not requested:
+            flash('กรุณาเลือกอุปกรณ์อย่างน้อย 1 รายการก่อนส่งคำขอ', 'warning')
+            return redirect(url_for('catalog'))
+
+        equipment_lines = []
+        for equipment_id, quantity in requested.items():
+            equipment = Equipment.query.get(equipment_id)
+            if not equipment:
+                flash('ไม่พบอุปกรณ์บางรายการในคำขอ กรุณาเลือกอุปกรณ์ใหม่อีกครั้ง', 'danger')
+                return redirect(url_for('catalog'))
+            if equipment.status != 'available' or equipment.available_quantity < quantity:
+                flash(f'{equipment.name} มีของพร้อมให้ยืม {equipment.available_quantity} ชิ้น แต่ขอ {quantity} ชิ้น', 'danger')
+                return redirect(url_for('catalog'))
+            equipment_lines.append((equipment, quantity))
+
+        now_utc = datetime.utcnow()
+        today_date = now_utc.date()
 
         # Calculate return date
         if expected_date_str:
@@ -541,37 +881,115 @@ def create_app():
                 expected_return_date = datetime.strptime(expected_date_str, '%Y-%m-%d')
                 expected_return_date = expected_return_date.replace(hour=16, minute=30)
             except ValueError:
-                expected_return_date = datetime.utcnow() + timedelta(days=max(1, expected_days))
+                expected_return_date = now_utc + timedelta(days=max(1, expected_days))
         else:
-            expected_return_date = datetime.utcnow() + timedelta(days=max(1, expected_days))
+            expected_return_date = now_utc + timedelta(days=max(1, expected_days))
 
-        borrow_req = BorrowRequest(
-            user_id=session['user_id'],
-            equipment_id=equipment.equipment_id,
-            quantity=quantity,
-            purpose=purpose,
-            request_date=datetime.utcnow(),
-            expected_return_date=expected_return_date,
-            status='pending'
+        # Check if the same user already has a pending request on the same calendar date
+        pending_candidates = BorrowRequest.query.filter_by(
+            user_id=session['user_id'], status='pending'
+        ).order_by(BorrowRequest.request_date.desc()).all()
+        existing_req = next(
+            (r for r in pending_candidates if r.request_date and r.request_date.date() == today_date),
+            None
         )
-        db.session.add(borrow_req)
+
+        is_merged = False
+        if existing_req:
+            is_merged = True
+            if not existing_req.items:
+                db.session.add(BorrowRequestItem(
+                    request_id=existing_req.request_id,
+                    equipment_id=existing_req.equipment_id,
+                    quantity=existing_req.quantity,
+                    status='pending'
+                ))
+                db.session.flush()
+
+            existing_by_eq = {item.equipment_id: item for item in existing_req.items if item.status == 'pending'}
+            for equipment, quantity in equipment_lines:
+                already_qty = existing_by_eq[equipment.equipment_id].quantity if equipment.equipment_id in existing_by_eq else 0
+                if equipment.available_quantity < already_qty + quantity:
+                    flash(
+                        f'{equipment.name} มีของพร้อมให้ยืม {equipment.available_quantity} ชิ้น '
+                        f'(ในคำขอเดิมวันนี้มีแล้ว {already_qty} ชิ้น เพิ่มอีก {quantity} ชิ้นไม่ได้)',
+                        'danger'
+                    )
+                    return redirect(url_for('catalog'))
+
+            for equipment, quantity in equipment_lines:
+                if equipment.equipment_id in existing_by_eq:
+                    existing_by_eq[equipment.equipment_id].quantity += quantity
+                else:
+                    db.session.add(BorrowRequestItem(
+                        request_id=existing_req.request_id,
+                        equipment_id=equipment.equipment_id,
+                        quantity=quantity,
+                        status='pending'
+                    ))
+
+            existing_req.request_date = now_utc
+            if purpose:
+                existing_parts = [p.strip() for p in (existing_req.purpose or '').split(';') if p.strip()]
+                if purpose not in existing_parts:
+                    existing_parts.append(purpose)
+                    existing_req.purpose = '; '.join(existing_parts)
+            if expected_return_date and (not existing_req.expected_return_date or expected_return_date > existing_req.expected_return_date):
+                existing_req.expected_return_date = expected_return_date
+
+            borrow_req = existing_req
+            record_audit('merge_submit', 'borrow_request', borrow_req.request_id, {
+                'added_items': [{'equipment_id': equipment.equipment_id, 'quantity': quantity}
+                                for equipment, quantity in equipment_lines]
+            })
+        else:
+            borrow_req = BorrowRequest(
+                user_id=session['user_id'],
+                equipment_id=equipment_lines[0][0].equipment_id,
+                quantity=equipment_lines[0][1],
+                purpose=purpose,
+                request_date=now_utc,
+                expected_return_date=expected_return_date,
+                status='pending'
+            )
+            db.session.add(borrow_req)
+            db.session.flush()
+            db.session.add_all(BorrowRequestItem(
+                request_id=borrow_req.request_id,
+                equipment_id=equipment.equipment_id,
+                quantity=quantity
+            ) for equipment, quantity in equipment_lines)
+            record_audit('submit', 'borrow_request', borrow_req.request_id, {
+                'items': [{'equipment_id': equipment.equipment_id, 'quantity': quantity}
+                          for equipment, quantity in equipment_lines]
+            })
+
         db.session.commit()
 
         # Send alert to staff users
         staff_users = User.query.filter(User.role.in_(['staff', 'admin'])).all()
         current_u = User.query.get(session['user_id'])
+        notif_title = (
+            f"📥 มีรายการยืมเพิ่มเติมในคำขอ #{borrow_req.request_id}"
+            if is_merged else
+            f"📥 มีคำขอยืมใหม่ #{borrow_req.request_id}"
+        )
         for staff in staff_users:
             notification_service.send_notification(
                 staff,
-                f"📥 มีคำขอยืมใหม่ #{borrow_req.request_id}",
+                notif_title,
                 f"ผู้ยืม: {current_u.full_name} ({current_u.role_display})\n"
-                f"รายการ: {equipment.name} จำนวน {quantity} รายการ\n"
+                f"รายการ: {'; '.join(f'{equipment.name} จำนวน {quantity}' for equipment, quantity in equipment_lines)}\n"
                 f"วัตถุประสงค์: {purpose or 'ไม่ได้ระบุ'}\n"
                 f"กรุณาตรวจสอบและกดอนุมัติที่หน้าจัดการคำขอยืม",
                 notif_type='info'
             )
 
-        flash('ยื่นคำขอยืมสำเร็จ! ระบบได้ส่งข้อมูลให้เจ้าหน้าที่ตรวจสอบและรอการอนุมัติแล้ว', 'success')
+        session['borrow_request_submitted'] = True
+        if is_merged:
+            flash(f'เพิ่มรายการเข้าคำขอยืมเดิมของวันนี้ (#REQ-{borrow_req.request_id}) สำเร็จแล้ว!', 'success')
+        else:
+            flash('ยื่นคำขอยืมสำเร็จ! ระบบได้ส่งข้อมูลให้เจ้าหน้าที่ตรวจสอบและรอการอนุมัติแล้ว', 'success')
         return redirect(url_for('profile'))
 
     # -------------------------------------------------------------
@@ -585,8 +1003,182 @@ def create_app():
         if status_filter != 'all':
             query = query.filter_by(status=status_filter)
         
-        requests_list = query.order_by(BorrowRequest.request_date.desc()).all()
+        raw_requests = query.order_by(BorrowRequest.request_date.desc()).all()
+        requests_list = _group_requests_by_user_day(raw_requests)
         return render_template('admin/requests.html', requests_list=requests_list, current_filter=status_filter)
+
+    @app.route('/admin/requests/<int:request_id>/decide', methods=['POST'])
+    @roles_required('admin', 'staff')
+    def decide_request(request_id):
+        borrow_req = BorrowRequest.query.get_or_404(request_id)
+        if borrow_req.status != 'pending':
+            flash('คำขอยืมนี้ได้รับการดำเนินการครบทุกรายการแล้ว', 'warning')
+            return redirect(url_for('admin_requests'))
+
+        group_requests = _get_same_day_pending_group(borrow_req)
+        _ensure_group_request_items(group_requests)
+        for r in group_requests:
+            if not r.items:
+                db.session.add(BorrowRequestItem(
+                    request_id=r.request_id,
+                    equipment_id=r.equipment_id,
+                    quantity=r.quantity,
+                    status='pending'
+                ))
+        db.session.flush()
+
+        pending_item_map = {}
+        for r in group_requests:
+            for item in r.items:
+                if item.status == 'pending':
+                    pending_item_map[item.item_id] = item
+
+        raw_decisions = request.form.get('decisions_json', '')
+        try:
+            decisions = json.loads(raw_decisions) if raw_decisions else []
+        except (TypeError, ValueError):
+            decisions = []
+
+        if not isinstance(decisions, list) or not decisions:
+            flash('กรุณาเลือกอนุมัติหรือไม่อนุมัติอย่างน้อย 1 รายการก่อนยืนยัน', 'warning')
+            return redirect(url_for('admin_requests'))
+
+        default_reason = request.form.get('default_rejection_reason', '').strip()
+        approved_entries = []
+        rejected_entries = []
+        eq_deductions = {}
+
+        for entry in decisions:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                item_id = int(entry.get('item_id'))
+            except (TypeError, ValueError):
+                continue
+            item = pending_item_map.get(item_id)
+            if not item:
+                continue
+            action = str(entry.get('decision', '')).strip().lower()
+            if action == 'approved':
+                try:
+                    req_qty = int(entry.get('approved_quantity') or item.quantity)
+                except (TypeError, ValueError):
+                    req_qty = item.quantity
+                if req_qty < 1 or req_qty > item.quantity:
+                    flash(f'จำนวนที่อนุมัติของ {item.equipment.name} ต้องอยู่ระหว่าง 1 ถึง {item.quantity} ชิ้น', 'danger')
+                    return redirect(url_for('admin_requests'))
+                approved_entries.append((item, req_qty))
+                eq_deductions[item.equipment_id] = eq_deductions.get(item.equipment_id, 0) + req_qty
+            elif action == 'rejected':
+                reason = str(entry.get('reason') or '').strip() or default_reason
+                rejected_entries.append((item, reason))
+
+        if not approved_entries and not rejected_entries:
+            flash('กรุณาเลือกอนุมัติหรือไม่อนุมัติอย่างน้อย 1 รายการก่อนยืนยัน', 'warning')
+            return redirect(url_for('admin_requests'))
+
+        # Validate total stock availability for all items marked approved
+        insufficient = []
+        for eq_id, needed_qty in eq_deductions.items():
+            eq = Equipment.query.get(eq_id)
+            if not eq or eq.status != 'available' or eq.available_quantity < needed_qty:
+                insufficient.append(
+                    f'{eq.name if eq else "ไม่พบอุปกรณ์"} '
+                    f'(พร้อม {eq.available_quantity if eq else 0}, ต้องการอนุมัติ {needed_qty})'
+                )
+        if insufficient:
+            flash(f'ไม่สามารถอนุมัติบางรายการได้ เนื่องจากสต็อกไม่เพียงพอ: {", ".join(insufficient)}', 'danger')
+            return redirect(url_for('admin_requests'))
+
+        staff_user = User.query.get(session['user_id'])
+        borrow_now = datetime.utcnow()
+        req_map = {r.request_id: r for r in group_requests}
+
+        # Apply approved items
+        for item, req_qty in approved_entries:
+            eq = item.equipment
+            eq.available_quantity -= req_qty
+            if eq.available_quantity == 0:
+                eq.status = 'borrowed'
+            item.status = 'approved'
+            item.approved_quantity = req_qty
+            item.rejection_reason = None
+            parent_req = req_map.get(item.request_id, borrow_req)
+            new_bw = Borrowing(
+                request_id=parent_req.request_id,
+                user_id=borrow_req.user_id,
+                equipment_id=item.equipment_id,
+                quantity=req_qty,
+                borrow_date=borrow_now,
+                due_date=parent_req.expected_return_date,
+                status='borrowed'
+            )
+            db.session.add(new_bw)
+            db.session.flush()
+            _sync_borrowing_detail(new_bw, req_item=item, approved_by=staff_user.user_id)
+
+        # Apply rejected items
+        for item, reason in rejected_entries:
+            item.status = 'rejected'
+            item.approved_quantity = 0
+            item.rejection_reason = reason or 'ไม่ผ่านการอนุมัติ'
+
+        # Recompute parent BorrowRequest statuses in the same-day group
+        for req_obj in group_requests:
+            item_statuses = [it.status for it in req_obj.items]
+            if any(st == 'pending' for st in item_statuses):
+                req_obj.status = 'pending'
+            elif any(st == 'approved' for st in item_statuses):
+                req_obj.status = 'approved'
+                req_obj.approved_by = staff_user.user_id
+                rej_notes = [
+                    f"{it.equipment.name}: {it.rejection_reason}"
+                    for it in req_obj.items if it.status == 'rejected' and it.rejection_reason
+                ]
+                if rej_notes:
+                    req_obj.rejection_reason = '; '.join(rej_notes)[:250]
+            else:
+                req_obj.status = 'rejected'
+                req_obj.approved_by = staff_user.user_id
+                rej_notes = [
+                    (it.rejection_reason or '') for it in req_obj.items if it.status == 'rejected'
+                ]
+                unique_notes = [n for n in dict.fromkeys(x.strip() for x in rej_notes if x.strip())]
+                req_obj.rejection_reason = ('; '.join(unique_notes) or default_reason or 'ไม่ผ่านการอนุมัติ')[:250]
+
+        record_audit('decide', 'borrow_request', borrow_req.request_id, {
+            'user_id': borrow_req.user_id,
+            'group_request_ids': [r.request_id for r in group_requests],
+            'approved': [{'item_id': it.item_id, 'equipment_id': it.equipment_id, 'quantity': q} for it, q in approved_entries],
+            'rejected': [{'item_id': it.item_id, 'equipment_id': it.equipment_id, 'reason': rs} for it, rs in rejected_entries]
+        })
+        db.session.commit()
+
+        # Notify borrower with exact per-item outcome
+        summary_lines = [f"คำขอยืม #REQ-{borrow_req.request_id}"]
+        if approved_entries:
+            summary_lines.append(
+                "✅ อนุมัติ: " + ", ".join(f"{it.equipment.name} ({q} ชิ้น)" for it, q in approved_entries)
+            )
+        if rejected_entries:
+            summary_lines.append(
+                "❌ ไม่อนุมัติ: " + ", ".join(
+                    f"{it.equipment.name}" + (f" ({rs})" if rs else "") for it, rs in rejected_entries
+                )
+            )
+        notification_service.send_notification(
+            borrow_req.user,
+            f"📋 ผลการพิจารณาคำขอยืม #REQ-{borrow_req.request_id}",
+            "\n".join(summary_lines),
+            notif_type='success' if approved_entries and not rejected_entries else ('warning' if approved_entries else 'danger')
+        )
+
+        flash(
+            f'บันทึกผลการพิจารณาคำขอ #REQ-{borrow_req.request_id} สำเร็จ '
+            f'(อนุมัติ {len(approved_entries)} รายการ, ไม่อนุมัติ {len(rejected_entries)} รายการ)',
+            'success'
+        )
+        return redirect(url_for('admin_requests'))
 
     @app.route('/admin/requests/<int:request_id>/approve', methods=['POST'])
     @roles_required('admin', 'staff')
@@ -596,33 +1188,86 @@ def create_app():
             flash('คำขอยืมนี้ได้รับการดำเนินการไปแล้ว', 'warning')
             return redirect(url_for('admin_requests'))
 
-        equipment = borrow_req.equipment
-        if equipment.available_quantity < borrow_req.quantity:
-            flash(f'ไม่สามารถอนุมัติได้ เนื่องจากอุปกรณ์คงเหลือไม่พอ (มีเพียง {equipment.available_quantity})', 'danger')
+        group_requests = _get_same_day_pending_group(borrow_req)
+        _ensure_group_request_items(group_requests)
+
+        all_pending_items = []
+        for req_obj in group_requests:
+            if req_obj.items:
+                all_pending_items.extend([it for it in req_obj.items if it.status == 'pending'])
+            else:
+                all_pending_items.append(BorrowRequestItem(
+                    request_id=req_obj.request_id,
+                    equipment_id=req_obj.equipment_id,
+                    quantity=req_obj.quantity,
+                    equipment=req_obj.equipment,
+                    status='pending'
+                ))
+
+        selected_ids = request.form.getlist('approved_item_ids[]')
+        request_items = all_pending_items
+        rejected_items = []
+        if selected_ids and any(item.item_id is not None for item in all_pending_items):
+            allowed_ids = {int(x) for x in selected_ids if str(x).isdigit()}
+            request_items = [item for item in all_pending_items if item.item_id in allowed_ids]
+            rejected_items = [item for item in all_pending_items if item.item_id not in allowed_ids]
+            if not request_items:
+                flash('กรุณาเลือกรายการอุปกรณ์อย่างน้อย 1 รายการเพื่ออนุมัติ', 'warning')
+                return redirect(url_for('admin_requests'))
+        unavailable = [item for item in request_items
+                       if not item.equipment or item.equipment.status != 'available'
+                       or item.equipment.available_quantity < item.quantity]
+        if unavailable:
+            details = ', '.join(
+                f'{item.equipment.name if item.equipment else "ไม่พบอุปกรณ์"} '
+                f'(พร้อม {item.equipment.available_quantity if item.equipment else 0}, ขอ {item.quantity})'
+                for item in unavailable
+            )
+            flash(f'ไม่สามารถอนุมัติคำขอทั้งชุดได้ เนื่องจากสต็อกไม่เพียงพอ: {details}', 'danger')
             return redirect(url_for('admin_requests'))
 
         staff_user = User.query.get(session['user_id'])
 
-        # 1. Update stock
-        equipment.available_quantity -= borrow_req.quantity
-        if equipment.available_quantity == 0:
-            equipment.status = 'borrowed'
+        # 1. Update stock and item status
+        for item in request_items:
+            equipment = item.equipment
+            equipment.available_quantity -= item.quantity
+            if equipment.available_quantity == 0:
+                equipment.status = 'borrowed'
+            item.status = 'approved'
+            item.approved_quantity = item.quantity
+        for item in rejected_items:
+            item.status = 'rejected'
+            item.approved_quantity = 0
+            item.rejection_reason = 'ไม่ได้รับเลือกอนุมัติ'
 
-        # 2. Update request status
-        borrow_req.status = 'approved'
-        borrow_req.approved_by = staff_user.user_id
+        # 2. Update request status for the same-day group
+        for req_obj in group_requests:
+            req_obj.status = 'approved'
+            req_obj.approved_by = staff_user.user_id
 
-        # 3. Create active Borrowing record
-        borrowing = Borrowing(
-            request_id=borrow_req.request_id,
-            user_id=borrow_req.user_id,
-            equipment_id=borrow_req.equipment_id,
-            quantity=borrow_req.quantity,
-            borrow_date=datetime.utcnow(),
-            due_date=borrow_req.expected_return_date,
-            status='borrowed'
-        )
-        db.session.add(borrowing)
+        # 3. Create active Borrowing record & linked BorrowingDetail
+        borrow_now = datetime.utcnow()
+        req_map = {r.request_id: r for r in group_requests}
+        for item in request_items:
+            new_bw = Borrowing(
+                request_id=item.request_id or borrow_req.request_id,
+                user_id=borrow_req.user_id,
+                equipment_id=item.equipment_id,
+                quantity=item.quantity,
+                borrow_date=borrow_now,
+                due_date=(req_map[item.request_id].expected_return_date if item.request_id in req_map else borrow_req.expected_return_date),
+                status='borrowed'
+            )
+            db.session.add(new_bw)
+            db.session.flush()
+            _sync_borrowing_detail(new_bw, req_item=item, approved_by=staff_user.user_id)
+        record_audit('approve', 'borrow_request', borrow_req.request_id, {
+            'user_id': borrow_req.user_id,
+            'group_request_ids': [r.request_id for r in group_requests],
+            'items': [{'equipment_id': item.equipment_id, 'quantity': item.quantity}
+                      for item in request_items]
+        })
         db.session.commit()
 
         # 4. Trigger Automatic Notification (LINE, Email, In-app)
@@ -641,10 +1286,21 @@ def create_app():
 
         reason = request.form.get('rejection_reason', '').strip()
         staff_user = User.query.get(session['user_id'])
+        group_requests = _get_same_day_pending_group(borrow_req)
 
-        borrow_req.status = 'rejected'
-        borrow_req.rejection_reason = reason
-        borrow_req.approved_by = staff_user.user_id
+        for req_obj in group_requests:
+            req_obj.status = 'rejected'
+            req_obj.rejection_reason = reason
+            req_obj.approved_by = staff_user.user_id
+            for item in (req_obj.items or []):
+                if item.status == 'pending':
+                    item.status = 'rejected'
+                    item.approved_quantity = 0
+                    item.rejection_reason = reason
+        record_audit('reject', 'borrow_request', borrow_req.request_id, {
+            'reason': reason,
+            'group_request_ids': [r.request_id for r in group_requests]
+        })
         db.session.commit()
 
         # Trigger Rejection Notification
@@ -804,6 +1460,27 @@ def create_app():
             next_equipment_code=next_equipment_code
         )
 
+    @app.route('/admin/equipment/<int:equipment_id>/qr.svg')
+    @roles_required('admin', 'staff')
+    def equipment_qr(equipment_id):
+        equipment = Equipment.query.get_or_404(equipment_id)
+        try:
+            import qrcode
+            from qrcode.image.svg import SvgPathImage
+            qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M,
+                               box_size=8, border=3)
+            qr.add_data(f'EQ:{equipment.equipment_code}')
+            qr.make(fit=True)
+            image = qr.make_image(image_factory=SvgPathImage)
+            output = io.BytesIO()
+            image.save(output)
+            return Response(output.getvalue(), mimetype='image/svg+xml', headers={
+                'Content-Disposition': 'inline; filename="equipment-qr.svg"',
+                'Cache-Control': 'private, max-age=3600'
+            })
+        except ImportError:
+            return Response('QR code module is not installed', status=503, mimetype='text/plain')
+
     @app.route('/admin/equipment/add', methods=['POST'])
     @roles_required('admin', 'staff')
     def add_equipment():
@@ -847,6 +1524,10 @@ def create_app():
             description=description
         )
         db.session.add(eq)
+        db.session.flush()
+        record_audit('equipment_created', 'equipment', eq.equipment_id, {
+            'equipment_code': eq.equipment_code, 'quantity': eq.total_quantity
+        })
         db.session.commit()
 
         flash(f'เพิ่มรายการ {name} (รหัส {code}) สำเร็จเรียบร้อยแล้ว', 'success')
@@ -993,6 +1674,10 @@ def create_app():
                 file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
                 eq.image_path = f"uploads/{filename}"
 
+        record_audit('equipment_updated', 'equipment', eq.equipment_id, {
+            'equipment_code': eq.equipment_code, 'available_quantity': eq.available_quantity,
+            'total_quantity': eq.total_quantity
+        })
         db.session.commit()
         flash(f'แก้ไขข้อมูล {eq.name} สำเร็จเรียบร้อยแล้ว', 'success')
         return redirect(url_for('admin_equipment'))
@@ -1008,6 +1693,7 @@ def create_app():
             return redirect(url_for('admin_equipment'))
 
         name = eq.name
+        record_audit('equipment_deleted', 'equipment', eq.equipment_id, {'equipment_code': eq.equipment_code, 'name': name})
         db.session.delete(eq)
         db.session.commit()
         flash(f'ลบรายการ {name} ออกจากระบบเรียบร้อยแล้ว', 'info')
@@ -1077,6 +1763,8 @@ def create_app():
         )
         u.set_password(password)
         db.session.add(u)
+        db.session.flush()
+        record_audit('user_created', 'user', u.user_id, {'role': u.role})
         db.session.commit()
 
         flash(f'เพิ่มผู้ใช้งาน {u.full_name} ({u.role_display}) สำเร็จเรียบร้อยแล้ว', 'success')
@@ -1103,6 +1791,7 @@ def create_app():
                 return redirect(url_for('admin_users'))
             u.set_password(new_password)
 
+        record_audit('user_updated', 'user', u.user_id, {'role': u.role, 'password_changed': bool(new_password)})
         db.session.commit()
         flash(f'แก้ไขข้อมูลผู้ใช้ {u.full_name} เรียบร้อยแล้ว', 'success')
         return redirect(url_for('admin_users'))
@@ -1183,6 +1872,7 @@ def create_app():
                 for br in BorrowRequest.query.filter_by(user_id=u.user_id).all():
                     db.session.delete(br)
 
+            record_audit('user_deleted', 'user', u.user_id, {'role': u.role})
             db.session.delete(u)
             db.session.commit()
             flash(f'ลบผู้ใช้งาน {name} ออกจากระบบเรียบร้อยแล้ว', 'success')
@@ -1288,6 +1978,259 @@ def create_app():
     # -------------------------------------------------------------
     # RETURNS & FINES (การรับคืนอุปกรณ์และการคำนวณค่าปรับ)
     # -------------------------------------------------------------
+    def _apply_date_range_filter(query, date_col, start_str, end_str):
+        """Filter a SQLAlchemy query inclusively by YYYY-MM-DD start/end date bounds."""
+        if start_str:
+            try:
+                start_dt = datetime.strptime(start_str, '%Y-%m-%d')
+                query = query.filter(date_col >= start_dt)
+            except ValueError:
+                pass
+        if end_str:
+            try:
+                end_dt = datetime.strptime(end_str, '%Y-%m-%d') + timedelta(days=1)
+                query = query.filter(date_col < end_dt)
+            except ValueError:
+                pass
+        return query
+
+    class _GroupedBorrowing:
+        """รวมรายการอุปกรณ์ที่กำลังยืมของผู้ใช้คนเดียวกันในวันเดียวกันให้แสดงเป็นกลุ่มเดียว"""
+
+        def __init__(self, group):
+            primary = group[0]
+            self.group_id = f"{primary.user_id}_{(primary.borrow_date.strftime('%Y%m%d') if primary.borrow_date else 'none')}"
+            self.primary_borrow_id = primary.borrow_id
+            self.request_id = primary.request_id
+            self.user_id = primary.user_id
+            self.user = primary.user
+            self.items = group
+            self.borrow_date = max((b.borrow_date for b in group if b.borrow_date), default=primary.borrow_date)
+            self.due_date = min((b.due_date for b in group if b.due_date), default=primary.due_date)
+            self.total_quantity = sum(b.quantity for b in group)
+            self.is_overdue = any(b.is_overdue for b in group)
+            now_utc = datetime.utcnow()
+            max_late = 0
+            for b in group:
+                if b.is_overdue:
+                    diff = now_utc - b.due_date
+                    ld = max(1, diff.days + (1 if diff.seconds > 3600 else 0))
+                    if ld > max_late:
+                        max_late = ld
+            self.max_late_days = max_late
+
+    class _GroupedReturnRecord:
+        """รวมรายการรับคืนล่าสุดของผู้ยืมคนเดียวกันในวันเดียวกันให้คลิกดูรายละเอียดและพิมพ์เอกสารได้ในที่เดียว"""
+
+        def __init__(self, group):
+            primary = group[0]
+            self.group_id = f"ret_{primary.borrowing.user_id}_{(primary.return_date.strftime('%Y%m%d') if primary.return_date else 'none')}"
+            self.primary_return_id = primary.return_id
+            self.user = primary.borrowing.user
+            self.items = group
+            self.return_date = max((r.return_date for r in group if r.return_date), default=primary.return_date)
+            self.total_quantity = sum(r.borrowing.quantity for r in group)
+            self.total_fine = sum((r.fine.total_fine if r.fine else 0.0) for r in group)
+            self.has_unpaid = any((r.fine and r.fine.payment_status != 'paid') for r in group)
+            self.has_damage = any(r.condition_status in ('damaged', 'lost') for r in group)
+            self.max_late_days = max((r.late_days or 0 for r in group), default=0)
+            receivers = []
+            for r in group:
+                if r.receiver and r.receiver.full_name not in receivers:
+                    receivers.append(r.receiver.full_name)
+            self.receiver_names = ', '.join(receivers) if receivers else '-'
+
+    def _group_returns_by_user_day(returns_list):
+        """Group ReturnRecord rows by (user_id, return calendar date)."""
+        grouped = {}
+        ordered_keys = []
+        for ret in returns_list:
+            if not ret.borrowing:
+                continue
+            r_day = ret.return_date.date() if ret.return_date else None
+            key = (ret.borrowing.user_id, r_day)
+            if key not in grouped:
+                grouped[key] = []
+                ordered_keys.append(key)
+            grouped[key].append(ret)
+        return [_GroupedReturnRecord(grouped[k]) for k in ordered_keys]
+
+    def _group_borrowings_by_user_day(borrowings_list):
+        """Group active Borrowing rows by (user_id, borrow calendar date)."""
+        grouped = {}
+        ordered_keys = []
+        for bw in borrowings_list:
+            b_day = bw.borrow_date.date() if bw.borrow_date else None
+            key = (bw.user_id, b_day)
+            if key not in grouped:
+                grouped[key] = []
+                ordered_keys.append(key)
+            grouped[key].append(bw)
+        return [_GroupedBorrowing(grouped[k]) for k in ordered_keys]
+
+    def _process_single_return(borrowing, return_qty, condition_status, damage_fine,
+                               payment_method, payment_status, staff_user, return_time, rate_per_day):
+        """Process a full or partial return for one Borrowing row and return (return_record, fine_record)."""
+        if return_qty < borrowing.quantity:
+            borrowing.quantity -= return_qty
+            target_borrowing = Borrowing(
+                request_id=borrowing.request_id,
+                user_id=borrowing.user_id,
+                equipment_id=borrowing.equipment_id,
+                quantity=return_qty,
+                borrow_date=borrowing.borrow_date,
+                due_date=borrowing.due_date,
+                status='returned'
+            )
+            db.session.add(target_borrowing)
+            db.session.flush()
+        else:
+            target_borrowing = borrowing
+            target_borrowing.status = 'returned'
+
+        late_days = 0
+        late_fine = 0.0
+        if return_time > target_borrowing.due_date:
+            diff = return_time - target_borrowing.due_date
+            late_days = max(1, diff.days + (1 if diff.seconds > 3600 else 0))
+            late_fine = late_days * rate_per_day
+
+        total_fine = late_fine + max(0.0, damage_fine or 0.0)
+
+        return_record = ReturnRecord(
+            borrow_id=target_borrowing.borrow_id,
+            return_date=return_time,
+            condition_status=condition_status,
+            late_days=late_days,
+            received_by=staff_user.user_id
+        )
+        db.session.add(return_record)
+        db.session.flush()
+        if target_borrowing is not borrowing:
+            _sync_borrowing_detail(borrowing)
+        _sync_borrowing_detail(target_borrowing, return_record=return_record)
+
+        equipment = target_borrowing.equipment
+        if condition_status != 'lost':
+            equipment.available_quantity += return_qty
+            if condition_status == 'damaged':
+                equipment.status = 'damaged'
+            elif equipment.available_quantity > 0 and equipment.status == 'borrowed':
+                equipment.status = 'available'
+
+        record_audit('return', 'borrowing', target_borrowing.borrow_id, {
+            'equipment_id': equipment.equipment_id,
+            'returned_qty': return_qty,
+            'condition': condition_status,
+            'late_days': late_days,
+            'fine_total': total_fine
+        })
+
+        fine_record = None
+        if total_fine > 0:
+            receipt_no = f"REC-{datetime.now().strftime('%Y%m%d')}-{return_record.return_id:04d}"
+            fine_record = Fine(
+                return_id=return_record.return_id,
+                receipt_number=receipt_no,
+                late_fine=late_fine,
+                damage_fine=max(0.0, damage_fine or 0.0),
+                total_fine=total_fine,
+                payment_method=payment_method,
+                payment_status=payment_status,
+                paid_at=return_time if payment_status == 'paid' else None,
+                issued_by=staff_user.user_id
+            )
+            db.session.add(fine_record)
+
+        return target_borrowing, return_record, fine_record, total_fine
+
+    @app.route('/admin/returns/decide', methods=['POST'])
+    @roles_required('admin', 'staff')
+    def decide_returns():
+        raw_returns = request.form.get('returns_json', '')
+        try:
+            items_payload = json.loads(raw_returns) if raw_returns else []
+        except (TypeError, ValueError):
+            items_payload = []
+
+        if not isinstance(items_payload, list) or not items_payload:
+            flash('กรุณาเลือกรายการอุปกรณ์อย่างน้อย 1 รายการเพื่อรับคืน', 'warning')
+            return redirect(url_for('admin_returns'))
+
+        payment_method = request.form.get('payment_method', 'cash')
+        payment_status = request.form.get('payment_status', 'unpaid')
+        if payment_method not in ('cash', 'transfer'):
+            payment_method = 'cash'
+        if payment_status not in ('paid', 'unpaid'):
+            payment_status = 'unpaid'
+
+        staff_user = User.query.get(session['user_id'])
+        return_time = datetime.utcnow()
+        fr = FineRate.query.filter_by(rate_type='คืนเกินกำหนด (ต่อวัน)').first()
+        rate_per_day = fr.amount_per_day if fr else 100.0
+
+        processed = []
+        created_fines = []
+        notifications_queue = []
+
+        for entry in items_payload:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                borrow_id = int(entry.get('borrow_id'))
+            except (TypeError, ValueError):
+                continue
+            borrowing = Borrowing.query.get(borrow_id)
+            if not borrowing or borrowing.status not in ('borrowed', 'overdue'):
+                continue
+
+            try:
+                return_qty = int(entry.get('return_qty') or borrowing.quantity)
+            except (TypeError, ValueError):
+                return_qty = borrowing.quantity
+            if return_qty < 1 or return_qty > borrowing.quantity:
+                flash(f'จำนวนรับคืนของ {borrowing.equipment.name} ต้องอยู่ระหว่าง 1 ถึง {borrowing.quantity} ชิ้น', 'danger')
+                db.session.rollback()
+                return redirect(url_for('admin_returns'))
+
+            condition_status = str(entry.get('condition_status') or 'normal').strip()
+            if condition_status not in ('normal', 'damaged', 'lost'):
+                condition_status = 'normal'
+            try:
+                damage_fine = max(0.0, float(entry.get('damage_fine') or 0.0))
+            except (TypeError, ValueError):
+                damage_fine = 0.0
+
+            target_bw, ret_rec, fine_rec, total_fine = _process_single_return(
+                borrowing, return_qty, condition_status, damage_fine,
+                payment_method, payment_status, staff_user, return_time, rate_per_day
+            )
+            processed.append((target_bw, return_qty))
+            if fine_rec:
+                created_fines.append(fine_rec)
+            notifications_queue.append((target_bw, ret_rec, total_fine))
+
+        if not processed:
+            flash('ไม่พบรายการที่สามารถบันทึกการรับคืนได้', 'warning')
+            db.session.rollback()
+            return redirect(url_for('admin_returns'))
+
+        db.session.commit()
+
+        for target_bw, ret_rec, total_fine in notifications_queue:
+            notification_service.notify_return_completed(target_bw, ret_rec, staff_user, total_fine)
+
+        borrower_name = processed[0][0].user.full_name
+        total_pcs = sum(q for _, q in processed)
+        flash(
+            f'บันทึกการรับคืนสำเร็จ {len(processed)} รายการ ({total_pcs} ชิ้น) ของ {borrower_name}'
+            + (f' • ออกใบเสร็จค่าปรับ {len(created_fines)} ฉบับ' if created_fines else ''),
+            'success'
+        )
+        if len(created_fines) == 1:
+            return redirect(url_for('fine_receipt', fine_id=created_fines[0].fine_id))
+        return redirect(url_for('admin_returns'))
+
     @app.route('/admin/returns', methods=['GET', 'POST'])
     @roles_required('admin', 'staff')
     def admin_returns():
@@ -1299,73 +2242,39 @@ def create_app():
             payment_status = request.form.get('payment_status', 'unpaid')
 
             borrowing = Borrowing.query.get_or_404(borrow_id)
+            if borrowing.status not in ('borrowed', 'overdue'):
+                flash('รายการนี้ถูกบันทึกการรับคืนไปแล้ว', 'warning')
+                return redirect(url_for('admin_returns'))
+
+            return_qty = request.form.get('return_qty', type=int) or borrowing.quantity
+            if return_qty < 1 or return_qty > borrowing.quantity:
+                flash(f'จำนวนรับคืนต้องอยู่ระหว่าง 1 ถึง {borrowing.quantity} ชิ้น', 'danger')
+                return redirect(url_for('admin_returns'))
+
             staff_user = User.query.get(session['user_id'])
             return_time = datetime.utcnow()
+            fr = FineRate.query.filter_by(rate_type='คืนเกินกำหนด (ต่อวัน)').first()
+            rate_per_day = fr.amount_per_day if fr else 100.0
 
-            # Calculate late days & late fine (100 THB/day)
-            late_days = 0
-            late_fine = 0.0
-            if return_time > borrowing.due_date:
-                diff = return_time - borrowing.due_date
-                late_days = max(1, diff.days + (1 if diff.seconds > 3600 else 0))
-                # Check fine rate from DB
-                fr = FineRate.query.filter_by(rate_type='คืนเกินกำหนด (ต่อวัน)').first()
-                rate_per_day = fr.amount_per_day if fr else 100.0
-                late_fine = late_days * rate_per_day
-
-            total_fine = late_fine + damage_fine
-
-            # Create Return Record
-            return_record = ReturnRecord(
-                borrow_id=borrowing.borrow_id,
-                return_date=return_time,
-                condition_status=condition_status,
-                late_days=late_days,
-                received_by=staff_user.user_id
+            target_bw, return_record, fine_record, total_fine = _process_single_return(
+                borrowing, return_qty, condition_status, damage_fine,
+                payment_method, payment_status, staff_user, return_time, rate_per_day
             )
-            db.session.add(return_record)
-
-            # Update Borrowing status
-            borrowing.status = 'returned'
-
-            # Update Equipment stock
-            equipment = borrowing.equipment
-            equipment.available_quantity += borrowing.quantity
-            if condition_status == 'damaged':
-                equipment.status = 'damaged'
-            elif equipment.available_quantity > 0 and equipment.status == 'borrowed':
-                equipment.status = 'available'
-
             db.session.commit()
 
-            # Create Fine record if there's a fine
-            fine_record = None
-            if total_fine > 0:
-                receipt_no = f"REC-{datetime.now().strftime('%Y%m%d')}-{return_record.return_id:04d}"
-                fine_record = Fine(
-                    return_id=return_record.return_id,
-                    receipt_number=receipt_no,
-                    late_fine=late_fine,
-                    damage_fine=damage_fine,
-                    total_fine=total_fine,
-                    payment_method=payment_method,
-                    payment_status=payment_status,
-                    paid_at=return_time if payment_status == 'paid' else None,
-                    issued_by=staff_user.user_id
-                )
-                db.session.add(fine_record)
-                db.session.commit()
-
             # Notify borrower
-            notification_service.notify_return_completed(borrowing, return_record, staff_user, total_fine)
+            notification_service.notify_return_completed(target_bw, return_record, staff_user, total_fine)
 
-            flash(f'บันทึกการรับคืนรายการ {equipment.name} เรียบร้อยแล้ว (ผู้ยืม: {borrowing.user.full_name})', 'success')
+            flash(f'บันทึกการรับคืนรายการ {target_bw.equipment.name} เรียบร้อยแล้ว (ผู้ยืม: {target_bw.user.full_name})', 'success')
             if fine_record:
                 return redirect(url_for('fine_receipt', fine_id=fine_record.fine_id))
             return redirect(url_for('admin_returns'))
 
         # GET method
         search_q = request.args.get('q', '').strip()
+        start_date = request.args.get('start_date', '').strip()
+        end_date = request.args.get('end_date', '').strip()
+
         query = Borrowing.query.filter(Borrowing.status.in_(['borrowed', 'overdue']))
         if search_q:
             safe_q = escape_like(search_q)
@@ -1376,15 +2285,42 @@ def create_app():
                 (Equipment.name.ilike(f'%{safe_q}%', escape='\\')) |
                 (Equipment.equipment_code.ilike(f'%{safe_q}%', escape='\\'))
             )
+        query = _apply_date_range_filter(query, Borrowing.borrow_date, start_date, end_date)
 
         active_borrowings = query.order_by(Borrowing.borrow_date.desc()).all()
-        recent_returns = ReturnRecord.query.order_by(ReturnRecord.return_date.desc()).limit(15).all()
+        grouped_borrowings = _group_borrowings_by_user_day(active_borrowings)
+
+        ret_query = ReturnRecord.query
+        if search_q:
+            safe_q = escape_like(search_q)
+            ret_query = ret_query.join(Borrowing).join(User).join(Equipment).filter(
+                (User.first_name.ilike(f'%{safe_q}%', escape='\\')) |
+                (User.last_name.ilike(f'%{safe_q}%', escape='\\')) |
+                (User.student_or_citizen_id.ilike(f'%{safe_q}%', escape='\\')) |
+                (Equipment.name.ilike(f'%{safe_q}%', escape='\\')) |
+                (Equipment.equipment_code.ilike(f'%{safe_q}%', escape='\\'))
+            )
+        ret_query = _apply_date_range_filter(ret_query, ReturnRecord.return_date, start_date, end_date)
+        ret_limit = None if (start_date or end_date or search_q) else 100
+        recent_returns = (
+            ret_query.order_by(ReturnRecord.return_date.desc()).limit(ret_limit).all()
+            if ret_limit else
+            ret_query.order_by(ReturnRecord.return_date.desc()).all()
+        )
+        grouped_recent_returns = _group_returns_by_user_day(recent_returns)[:15]
+        fr = FineRate.query.filter_by(rate_type='คืนเกินกำหนด (ต่อวัน)').first()
+        fine_per_day = fr.amount_per_day if fr else 100.0
 
         return render_template(
             'admin/returns.html',
             active_borrowings=active_borrowings,
+            grouped_borrowings=grouped_borrowings,
             recent_returns=recent_returns,
-            search_q=search_q
+            grouped_recent_returns=grouped_recent_returns,
+            fine_per_day=fine_per_day,
+            search_q=search_q,
+            start_date=start_date,
+            end_date=end_date
         )
 
     # -------------------------------------------------------------
@@ -1405,6 +2341,10 @@ def create_app():
         fine.payment_status = 'paid'
         fine.payment_method = payment_method
         fine.paid_at = datetime.utcnow()
+        record_audit('payment_recorded', 'fine', fine.fine_id, {
+            'receipt_number': fine.receipt_number, 'amount': fine.total_fine,
+            'payment_method': payment_method
+        })
         db.session.commit()
         flash(f'บันทึกการชำระเงินใบเสร็จเลขที่ {fine.receipt_number} สำเร็จแล้ว', 'success')
         return redirect(url_for('fine_receipt', fine_id=fine.fine_id))
@@ -1423,18 +2363,140 @@ def create_app():
     # PRINT DOCUMENTS (เอกสารพิมพ์)
     # -------------------------------------------------------------
     @app.route('/admin/borrowings/<int:borrow_id>/permit')
-    @roles_required('admin', 'staff')
+    @app.route('/borrow/permit/<int:borrow_id>')
+    @login_required
     def borrow_permit(borrow_id):
-        """ใบอนุญาตยืมวัสดุ/ครุภัณฑ์ สำหรับพิมพ์"""
+        """ใบยืม / ใบอนุญาตยืมวัสดุและครุภัณฑ์ สำหรับผู้ยืมและเจ้าหน้าที่/ผู้ดูแลดูและพิมพ์"""
         borrowing = Borrowing.query.get_or_404(borrow_id)
-        return render_template('admin/borrow_permit.html', borrowing=borrowing)
+        current_u = User.query.get(session['user_id'])
+        if current_u.role not in ('admin', 'staff') and borrowing.user_id != current_u.user_id:
+            abort(403)
+
+        b_day = borrowing.borrow_date.date() if borrowing.borrow_date else None
+        same_day_borrowings = [
+            b for b in Borrowing.query.filter_by(user_id=borrowing.user_id).order_by(Borrowing.borrow_id.asc()).all()
+            if (b.borrow_date.date() if b.borrow_date else None) == b_day
+        ] or [borrowing]
+
+        purposes = []
+        approver = borrowing.borrow_request.approver if borrowing.borrow_request else None
+        for b in same_day_borrowings:
+            if b.borrow_request:
+                text_p = (b.borrow_request.purpose or '').strip()
+                if text_p and text_p not in purposes:
+                    purposes.append(text_p)
+                if not approver and b.borrow_request.approver:
+                    approver = b.borrow_request.approver
+
+        borrow_items = [{
+            'equipment': b.equipment,
+            'quantity': b.quantity,
+            'status_display': b.status_display,
+            'due_date': b.due_date
+        } for b in same_day_borrowings]
+
+        back_url = url_for('admin_requests') if current_u.role in ('admin', 'staff') else url_for('profile')
+        return render_template(
+            'admin/borrow_permit.html',
+            borrowing=borrowing,
+            borrower=borrowing.user,
+            borrow_items=borrow_items,
+            total_quantity=sum(i['quantity'] for i in borrow_items),
+            borrow_date=borrowing.borrow_date,
+            due_date=max((b.due_date for b in same_day_borrowings if b.due_date), default=borrowing.due_date),
+            purpose='; '.join(purposes) if purposes else 'ไม่ระบุวัตถุประสงค์',
+            approver=approver,
+            doc_number=f"BF-{borrowing.borrow_id:05d}",
+            doc_title='ใบยืม / ใบอนุญาตยืมวัสดุ / ครุภัณฑ์',
+            doc_date_label='วันที่ยืม/อนุมัติ',
+            back_url=back_url
+        )
+
+    @app.route('/requests/<int:request_id>/permit')
+    @login_required
+    def request_borrow_permit(request_id):
+        """ดูและพิมพ์ใบยืมจากคำขอยืม (รองรับทั้งผู้ยืมและเจ้าหน้าที่/ผู้ดูแล)"""
+        borrow_req = BorrowRequest.query.get_or_404(request_id)
+        current_u = User.query.get(session['user_id'])
+        if current_u.role not in ('admin', 'staff') and borrow_req.user_id != current_u.user_id:
+            abort(403)
+
+        req_day = borrow_req.request_date.date() if borrow_req.request_date else None
+        same_day_reqs = [
+            r for r in BorrowRequest.query.filter_by(
+                user_id=borrow_req.user_id, status=borrow_req.status
+            ).order_by(BorrowRequest.request_id.asc()).all()
+            if (r.request_date.date() if r.request_date else None) == req_day
+        ] or [borrow_req]
+
+        linked_borrowings = []
+        for r in same_day_reqs:
+            linked_borrowings.extend(r.borrowings or [])
+
+        if linked_borrowings:
+            return redirect(url_for('borrow_permit', borrow_id=linked_borrowings[0].borrow_id))
+
+        purposes = []
+        borrow_items = []
+        for r in same_day_reqs:
+            t = (r.purpose or '').strip()
+            if t and t not in purposes:
+                purposes.append(t)
+            if r.items:
+                for it in r.items:
+                    if getattr(it, 'status', 'pending') == 'rejected':
+                        continue
+                    qty = it.approved_quantity if (getattr(it, 'status', 'pending') == 'approved' and it.approved_quantity) else it.quantity
+                    borrow_items.append({
+                        'equipment': it.equipment,
+                        'quantity': qty,
+                        'status_display': it.status_display if hasattr(it, 'status_display') else r.status_display,
+                        'due_date': r.expected_return_date
+                    })
+            elif r.equipment:
+                borrow_items.append({
+                    'equipment': r.equipment,
+                    'quantity': r.quantity,
+                    'status_display': r.status_display,
+                    'due_date': r.expected_return_date
+                })
+
+        if not borrow_items and borrow_req.equipment:
+            borrow_items = [{
+                'equipment': borrow_req.equipment,
+                'quantity': borrow_req.quantity,
+                'status_display': borrow_req.status_display,
+                'due_date': borrow_req.expected_return_date
+            }]
+
+        back_url = url_for('admin_requests') if current_u.role in ('admin', 'staff') else url_for('profile')
+        return render_template(
+            'admin/borrow_permit.html',
+            borrowing=None,
+            borrower=borrow_req.user,
+            borrow_items=borrow_items,
+            total_quantity=sum(i['quantity'] for i in borrow_items),
+            borrow_date=borrow_req.request_date,
+            due_date=borrow_req.expected_return_date,
+            purpose='; '.join(purposes) if purposes else 'ไม่ระบุวัตถุประสงค์',
+            approver=borrow_req.approver,
+            doc_number=f"REQ-{borrow_req.request_id:05d}",
+            doc_title=('ใบคำขอยืมวัสดุ / ครุภัณฑ์ (รอพิจารณา)' if borrow_req.status == 'pending' else 'ใบยืม / ใบอนุญาตยืมวัสดุ / ครุภัณฑ์'),
+            doc_date_label='วันที่ยื่นคำขอ',
+            back_url=back_url
+        )
 
     @app.route('/admin/returns/<int:return_id>/form')
-    @roles_required('admin', 'staff')
+    @app.route('/returns/<int:return_id>/form')
+    @login_required
     def return_form_print(return_id):
-        """ใบรับคืนวัสดุ/ครุภัณฑ์ สำหรับพิมพ์"""
+        """ใบรับคืนวัสดุ/ครุภัณฑ์ สำหรับพิมพ์ (ผู้ยืมเจ้าของรายการและเจ้าหน้าที่/ผู้ดูแลดูและพิมพ์ได้)"""
         ret = ReturnRecord.query.get_or_404(return_id)
-        return render_template('admin/return_form.html', ret=ret)
+        current_u = User.query.get(session['user_id'])
+        if current_u.role not in ('admin', 'staff') and ret.borrowing.user_id != current_u.user_id:
+            abort(403)
+        back_url = url_for('admin_returns') if current_u.role in ('admin', 'staff') else url_for('profile')
+        return render_template('admin/return_form.html', ret=ret, back_url=back_url)
 
     @app.route('/admin/reports/monthly')
     @roles_required('admin', 'staff')
@@ -1578,6 +2640,35 @@ def create_app():
                 r_query = r_query.filter(User.department.ilike(f'%{safe_dept}%', escape='\\'))
             return_items = r_query.order_by(ReturnRecord.return_date.desc()).all()
 
+        if request.args.get('format') == 'csv':
+            output = io.StringIO()
+            writer = csv.writer(output)
+            writer.writerow(['ประเภท', 'วันที่', 'ผู้ยืม', 'รหัสผู้ยืม', 'แผนก', 'รหัสพัสดุ', 'รายการ', 'จำนวน', 'สถานะ/สภาพ', 'ผู้ตรวจรับ', 'ค่าปรับ (บาท)'])
+
+            def safe_csv(value):
+                value = '' if value is None else str(value)
+                return "'" + value if value.startswith(('=', '+', '-', '@', '\t', '\r')) else value
+
+            for borrowing in borrow_items:
+                writer.writerow([safe_csv('ยืม'), safe_csv(borrowing.borrow_date.strftime('%Y-%m-%d %H:%M')),
+                    safe_csv(borrowing.user.full_name), safe_csv(borrowing.user.student_or_citizen_id),
+                    safe_csv(borrowing.user.department), safe_csv(borrowing.equipment.equipment_code),
+                    safe_csv(borrowing.equipment.name), borrowing.quantity, safe_csv(borrowing.status_display), '', ''])
+            for returned in return_items:
+                borrowing = returned.borrowing
+                writer.writerow([safe_csv('คืน'), safe_csv(returned.return_date.strftime('%Y-%m-%d %H:%M')),
+                    safe_csv(borrowing.user.full_name), safe_csv(borrowing.user.student_or_citizen_id),
+                    safe_csv(borrowing.user.department), safe_csv(borrowing.equipment.equipment_code),
+                    safe_csv(borrowing.equipment.name), borrowing.quantity, safe_csv(returned.condition_display),
+                    safe_csv(returned.receiver.full_name if returned.receiver else ''),
+                    returned.fine.total_fine if returned.fine else 0])
+
+            csv_content = '\ufeff' + output.getvalue()
+            filename = f"borrow-return-{start_date_str}-{end_date_str}.csv"
+            return Response(csv_content, mimetype='text/csv; charset=utf-8', headers={
+                'Content-Disposition': f'attachment; filename={filename}'
+            })
+
         # Summary statistics
         total_borrow_count = len(borrow_items)
         total_borrow_qty = sum(b.quantity for b in borrow_items)
@@ -1647,6 +2738,17 @@ def create_app():
     def notification_logs():
         logs = notification_service.dispatch_logs
         return render_template('admin/notification_logs.html', logs=logs)
+
+    @app.route('/admin/audit-logs')
+    @roles_required('admin')
+    def audit_logs():
+        action_filter = request.args.get('action', '').strip()
+        query = AuditLog.query
+        if action_filter:
+            query = query.filter_by(action=action_filter)
+        logs = query.order_by(AuditLog.created_at.desc()).limit(300).all()
+        actions = [row[0] for row in db.session.query(AuditLog.action).distinct().order_by(AuditLog.action).all()]
+        return render_template('admin/audit_logs.html', logs=logs, actions=actions, action_filter=action_filter)
 
     def get_issue_contact_info():
         """ดึงข้อมูลติดต่อด่วนสำหรับแสดงในหน้ารายงานปัญหา (สามารถแก้ไขได้โดยเจ้าหน้าที่/Admin)"""
@@ -1838,11 +2940,74 @@ def create_app():
     # -------------------------------------------------------------
     # REQUIREMENT: PURCHASE ORDERS & SUPPLIERS MANAGEMENT (การสั่งซื้อพัสดุและครุภัณฑ์)
     # -------------------------------------------------------------
+    class _GroupedPurchaseOrder:
+        """รวมใบสั่งซื้อของผู้จัดจำหน่ายเดียวกันในวันเดียวกันและสถานะเดียวกันให้แสดงเป็นแถวเดียว"""
+
+        def __init__(self, group):
+            primary = group[0]
+            self.group_id = (
+                f"po_{primary.supplier_id}_"
+                f"{(primary.order_date.strftime('%Y%m%d') if primary.order_date else 'none')}_"
+                f"{primary.status}"
+            )
+            self.po_id = primary.po_id
+            self.po_ids = [p.po_id for p in group]
+            self.orders = group
+            self.po_number = primary.po_number
+            self.supplier = primary.supplier
+            self.supplier_id = primary.supplier_id
+            self.creator = primary.creator
+            self.status = primary.status
+            self.status_display = primary.status_display
+            self.status_badge_class = primary.status_badge_class
+            self.order_date = max((p.order_date for p in group if p.order_date), default=primary.order_date)
+            deliveries = [p.expected_delivery_date for p in group if p.expected_delivery_date]
+            self.expected_delivery_date = max(deliveries) if deliveries else None
+            self.total_amount = sum((p.total_amount or 0.0) for p in group)
+            notes = []
+            for p in group:
+                t = (p.note or '').strip()
+                if t and t not in notes:
+                    notes.append(t)
+            self.note = '; '.join(notes)
+            items = []
+            for p in group:
+                items.extend(p.items or [])
+            self.items = items
+            self.items_count = sum(i.quantity for i in items)
+
+    def _group_purchase_orders_by_supplier_day(orders_list):
+        """Group PurchaseOrder rows by (supplier_id, order calendar date, status)."""
+        grouped = {}
+        ordered_keys = []
+        for po in orders_list:
+            o_day = po.order_date.date() if po.order_date else None
+            key = (po.supplier_id, o_day, po.status)
+            if key not in grouped:
+                grouped[key] = []
+                ordered_keys.append(key)
+            grouped[key].append(po)
+        return [_GroupedPurchaseOrder(grouped[k]) for k in ordered_keys]
+
+    def _get_same_day_po_group(po):
+        """Return all POs in the same status for the same supplier on the same calendar date."""
+        o_day = po.order_date.date() if po.order_date else None
+        candidates = PurchaseOrder.query.filter_by(
+            supplier_id=po.supplier_id, status=po.status
+        ).order_by(PurchaseOrder.order_date.asc()).all()
+        same_day = [
+            p for p in candidates
+            if (p.order_date.date() if p.order_date else None) == o_day
+        ]
+        return same_day or [po]
+
     @app.route('/admin/purchases')
     @roles_required('admin', 'staff')
     def purchase_orders_list():
         status_filter = request.args.get('status', 'all')
         search_query = request.args.get('q', '').strip()
+        start_date = request.args.get('start_date', '').strip()
+        end_date = request.args.get('end_date', '').strip()
 
         query = PurchaseOrder.query
         if status_filter != 'all':
@@ -1853,8 +3018,10 @@ def create_app():
                 (PurchaseOrder.po_number.ilike(f'%{safe_q}%', escape='\\')) |
                 (Supplier.company_name.ilike(f'%{safe_q}%', escape='\\'))
             )
+        query = _apply_date_range_filter(query, PurchaseOrder.order_date, start_date, end_date)
 
         orders = query.order_by(PurchaseOrder.order_date.desc()).all()
+        grouped_orders = _group_purchase_orders_by_supplier_day(orders)
 
         total_orders_count = PurchaseOrder.query.count()
         pending_count = PurchaseOrder.query.filter_by(status='pending').count()
@@ -1865,8 +3032,11 @@ def create_app():
         return render_template(
             'admin/purchases.html',
             orders=orders,
+            grouped_orders=grouped_orders,
             status_filter=status_filter,
             search_query=search_query,
+            start_date=start_date,
+            end_date=end_date,
             total_orders_count=total_orders_count,
             pending_count=pending_count,
             received_count=received_count,
@@ -2031,6 +3201,147 @@ def create_app():
         po = PurchaseOrder.query.get_or_404(po_id)
         return render_template('admin/purchase_detail.html', po=po)
 
+    @app.route('/admin/purchases/<int:po_id>/decide', methods=['POST'])
+    @roles_required('admin', 'staff')
+    def decide_purchase_order(po_id):
+        po = PurchaseOrder.query.get_or_404(po_id)
+        if po.status != 'pending':
+            flash('ใบสั่งซื้อนี้ได้รับการดำเนินการครบทุกรายการแล้ว', 'warning')
+            return redirect(url_for('purchase_orders_list'))
+
+        group_pos = _get_same_day_po_group(po)
+        pending_item_map = {}
+        for p in group_pos:
+            for it in (p.items or []):
+                if (it.status or 'pending') == 'pending':
+                    pending_item_map[it.item_id] = it
+
+        raw_decisions = request.form.get('decisions_json', '')
+        try:
+            decisions = json.loads(raw_decisions) if raw_decisions else []
+        except (TypeError, ValueError):
+            decisions = []
+
+        if not isinstance(decisions, list) or not decisions:
+            flash('กรุณาเลือกตรวจรับหรือยกเลิกอย่างน้อย 1 รายการก่อนยืนยัน', 'warning')
+            return redirect(url_for('purchase_orders_list'))
+
+        update_inventory = request.form.get('update_inventory', '1') == '1'
+        default_reason = request.form.get('default_cancel_reason', '').strip()
+        staff_user = User.query.get(session['user_id'])
+        now_utc = datetime.utcnow()
+
+        received_by_po = {}
+        received_count = 0
+        cancelled_count = 0
+        stock_updated = 0
+
+        for entry in decisions:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                item_id = int(entry.get('item_id'))
+            except (TypeError, ValueError):
+                continue
+            item = pending_item_map.get(item_id)
+            if not item:
+                continue
+            action = str(entry.get('decision', '')).strip().lower()
+            if action == 'received':
+                try:
+                    rec_qty = int(entry.get('received_quantity') or item.quantity)
+                except (TypeError, ValueError):
+                    rec_qty = item.quantity
+                if rec_qty < 1 or rec_qty > item.quantity:
+                    flash(f'จำนวนที่ตรวจรับของ {item.item_name} ต้องอยู่ระหว่าง 1 ถึง {item.quantity}', 'danger')
+                    db.session.rollback()
+                    return redirect(url_for('purchase_orders_list'))
+
+                item.status = 'received'
+                item.received_quantity = rec_qty
+                item.cancel_reason = None
+                received_count += 1
+                received_by_po.setdefault(item.po_id, []).append((item, rec_qty))
+
+                if update_inventory and item.equipment_id:
+                    eq = Equipment.query.get(item.equipment_id)
+                    if eq:
+                        eq.total_quantity += rec_qty
+                        eq.available_quantity += rec_qty
+                        if eq.status == 'borrowed' and eq.available_quantity > 0:
+                            eq.status = 'available'
+                        stock_updated += 1
+            elif action == 'cancelled':
+                reason = str(entry.get('reason') or '').strip() or default_reason
+                item.status = 'cancelled'
+                item.received_quantity = 0
+                item.cancel_reason = reason or 'ยกเลิกรายการ'
+                cancelled_count += 1
+
+        if received_count == 0 and cancelled_count == 0:
+            flash('กรุณาเลือกตรวจรับหรือยกเลิกอย่างน้อย 1 รายการก่อนยืนยัน', 'warning')
+            return redirect(url_for('purchase_orders_list'))
+
+        # Create GoodsReceipt per PO that received items
+        for target_po_id, rec_list in received_by_po.items():
+            target_po = next((p for p in group_pos if p.po_id == target_po_id), po)
+            receipt = GoodsReceipt(
+                receipt_number=generate_next_receipt_number('purchase'),
+                po_id=target_po.po_id,
+                receipt_type='purchase',
+                supplier_name=target_po.supplier.company_name if target_po.supplier else None,
+                received_date=now_utc,
+                status='completed',
+                total_items=len(rec_list),
+                total_quantity=sum(q for _, q in rec_list),
+                received_by=staff_user.user_id
+            )
+            db.session.add(receipt)
+            db.session.flush()
+            for it, rec_qty in rec_list:
+                db.session.add(GoodsReceiptItem(
+                    receipt_id=receipt.receipt_id,
+                    equipment_id=it.equipment_id,
+                    item_name=it.item_name,
+                    item_code=it.item_code,
+                    quantity=rec_qty,
+                    unit=it.unit or 'ชิ้น',
+                    condition='new',
+                    note=it.notes,
+                    inventory_updated=bool(update_inventory and it.equipment_id)
+                ))
+
+        # Recompute parent PO statuses
+        for p in group_pos:
+            statuses = [(it.status or 'pending') for it in (p.items or [])]
+            if not statuses:
+                continue
+            if any(st == 'pending' for st in statuses):
+                p.status = 'pending'
+            elif any(st == 'received' for st in statuses):
+                p.status = 'received'
+            else:
+                p.status = 'cancelled'
+
+        record_audit('decide', 'purchase_order', po.po_id, {
+            'group_po_ids': [p.po_id for p in group_pos],
+            'received_count': received_count,
+            'cancelled_count': cancelled_count,
+            'stock_updated': stock_updated
+        })
+        db.session.commit()
+
+        flash(
+            f'บันทึกผลการตรวจรับ/ยกเลิกคำสั่งซื้อ {po.po_number} สำเร็จ '
+            f'(ตรวจรับ {received_count} รายการ, ยกเลิก {cancelled_count} รายการ'
+            + (f', อัปเดตสต็อก {stock_updated} รายการ' if stock_updated else '') + ')',
+            'success'
+        )
+        next_url = request.form.get('next', '').strip()
+        if next_url and is_safe_redirect_url(next_url):
+            return redirect(next_url)
+        return redirect(url_for('purchase_orders_list'))
+
     @app.route('/admin/purchases/<int:po_id>/status', methods=['POST'])
     @roles_required('admin', 'staff')
     def purchase_order_update_status(po_id):
@@ -2042,18 +3353,38 @@ def create_app():
             old_status = po.status
             po.status = new_status
 
+            for item in (po.items or []):
+                if new_status == 'received':
+                    item.status = 'received'
+                    item.received_quantity = item.quantity
+                    item.cancel_reason = None
+                elif new_status == 'cancelled':
+                    item.status = 'cancelled'
+                    item.received_quantity = 0
+                else:
+                    item.status = 'pending'
+                    item.received_quantity = None
+                    item.cancel_reason = None
+
             if new_status == 'received' and old_status != 'received' and update_inventory:
                 staff_user = User.query.get(session['user_id'])
                 receipt = GoodsReceipt(
+                    receipt_number=generate_next_receipt_number('purchase'),
                     po_id=po.po_id,
+                    receipt_type='purchase',
+                    supplier_name=po.supplier.company_name if po.supplier else None,
                     received_date=datetime.utcnow(),
                     status='completed',
+                    total_items=len(po.items or []),
+                    total_quantity=sum(i.quantity for i in (po.items or [])),
                     received_by=staff_user.user_id
                 )
                 db.session.add(receipt)
+                db.session.flush()
 
                 items_updated = 0
                 for item in po.items:
+                    updated_flag = False
                     if item.equipment_id:
                         eq = Equipment.query.get(item.equipment_id)
                         if eq:
@@ -2062,6 +3393,18 @@ def create_app():
                             if eq.status == 'borrowed' and eq.available_quantity > 0:
                                 eq.status = 'available'
                             items_updated += 1
+                            updated_flag = True
+                    db.session.add(GoodsReceiptItem(
+                        receipt_id=receipt.receipt_id,
+                        equipment_id=item.equipment_id,
+                        item_name=item.item_name,
+                        item_code=item.item_code,
+                        quantity=item.quantity,
+                        unit=item.unit or 'ชิ้น',
+                        condition='new',
+                        note=item.notes,
+                        inventory_updated=updated_flag
+                    ))
                 flash(f'ปรับสถานะเป็น "ตรวจรับเข้าคลังแล้ว" และเพิ่มสต็อกพัสดุในระบบแล้ว ({items_updated} รายการ)', 'success')
             else:
                 flash(f'ปรับสถานะใบสั่งซื้อ {po.po_number} เป็น "{po.status_display}" เรียบร้อยแล้ว', 'info')
@@ -2542,6 +3885,64 @@ def create_app():
     # -------------------------------------------------------------
     # GOODS RECEIVING — การรับเข้าวัสดุและครุภัณฑ์ใหม่
     # -------------------------------------------------------------
+    class _GroupedGoodsReceipt:
+        """รวมใบรับเข้าจากแหล่งที่มาเดียวกันในวันเดียวกันและประเภทเดียวกันให้แสดงเป็นแถวเดียว"""
+
+        def __init__(self, group):
+            primary = group[0]
+            source = (
+                (primary.supplier_name or '').strip()
+                or (primary.purchase_order.supplier.company_name if primary.purchase_order and primary.purchase_order.supplier else '')
+                or '-'
+            )
+            date_key = primary.received_date.strftime('%Y%m%d') if primary.received_date else 'none'
+            self.group_id = f"gr_{primary.receipt_id}_{date_key}"
+            self.primary_receipt_id = primary.receipt_id
+            self.receipt_number = primary.receipt_number
+            self.receipts = group
+            self.receipt_type = primary.receipt_type
+            self.receipt_type_short = primary.receipt_type_short
+            self.receipt_type_badge = primary.receipt_type_badge
+            self.source_name = source
+            self.received_date = max((r.received_date for r in group if r.received_date), default=primary.received_date)
+            self.total_items = sum((r.total_items or len(r.items or [])) for r in group)
+            self.total_quantity = sum((r.total_quantity or 0) for r in group)
+            receivers = []
+            for r in group:
+                if r.receiver and r.receiver.full_name not in receivers:
+                    receivers.append(r.receiver.full_name)
+            self.receiver_names = ', '.join(receivers) if receivers else '-'
+            refs = []
+            for r in group:
+                t = (r.document_ref or '').strip()
+                if t and t not in refs:
+                    refs.append(t)
+            self.document_refs = ', '.join(refs) if refs else '-'
+            notes = []
+            for r in group:
+                t = (r.note or '').strip()
+                if t and t not in notes:
+                    notes.append(t)
+            self.note = '; '.join(notes)
+
+    def _group_goods_receipts_by_source_day(receipts_list):
+        """Group GoodsReceipt rows by (source_name, received calendar date, receipt_type)."""
+        grouped = {}
+        ordered_keys = []
+        for r in receipts_list:
+            source = (
+                (r.supplier_name or '').strip()
+                or (r.purchase_order.supplier.company_name if r.purchase_order and r.purchase_order.supplier else '')
+                or '-'
+            )
+            r_day = r.received_date.date() if r.received_date else None
+            key = (source.lower(), r_day, r.receipt_type)
+            if key not in grouped:
+                grouped[key] = []
+                ordered_keys.append(key)
+            grouped[key].append(r)
+        return [_GroupedGoodsReceipt(grouped[k]) for k in ordered_keys]
+
     @app.route('/admin/goods-receiving')
     @roles_required('admin', 'staff')
     def goods_receiving():
@@ -2549,6 +3950,8 @@ def create_app():
         status_filter = request.args.get('status', 'all')
         type_filter = request.args.get('type', 'all')
         search_query = request.args.get('q', '').strip()
+        start_date = request.args.get('start_date', '').strip()
+        end_date = request.args.get('end_date', '').strip()
 
         query = GoodsReceipt.query
         if status_filter != 'all':
@@ -2562,8 +3965,10 @@ def create_app():
                 (GoodsReceipt.supplier_name.ilike(f'%{safe_q}%', escape='\\')) |
                 (GoodsReceipt.document_ref.ilike(f'%{safe_q}%', escape='\\'))
             )
+        query = _apply_date_range_filter(query, GoodsReceipt.received_date, start_date, end_date)
 
         receipts = query.order_by(GoodsReceipt.received_date.desc()).all()
+        grouped_receipts = _group_goods_receipts_by_source_day(receipts)
 
         # Stats
         total_receipts = GoodsReceipt.query.count()
@@ -2571,19 +3976,26 @@ def create_app():
         this_month = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0)
         month_receipts = GoodsReceipt.query.filter(GoodsReceipt.received_date >= this_month).count()
 
-        # Pending POs for quick receive
-        pending_pos = PurchaseOrder.query.filter_by(status='pending').order_by(PurchaseOrder.order_date.desc()).all()
+        # Pending POs for quick receive (grouped by supplier + day, filtered by date if selected)
+        po_query = PurchaseOrder.query.filter_by(status='pending')
+        po_query = _apply_date_range_filter(po_query, PurchaseOrder.order_date, start_date, end_date)
+        pending_pos = po_query.order_by(PurchaseOrder.order_date.desc()).all()
+        grouped_pending_pos = _group_purchase_orders_by_supplier_day(pending_pos)
 
         return render_template(
             'admin/goods_receiving.html',
             receipts=receipts,
+            grouped_receipts=grouped_receipts,
             status_filter=status_filter,
             type_filter=type_filter,
             search_query=search_query,
+            start_date=start_date,
+            end_date=end_date,
             total_receipts=total_receipts,
             total_items_received=total_items_received,
             month_receipts=month_receipts,
-            pending_pos=pending_pos
+            pending_pos=pending_pos,
+            grouped_pending_pos=grouped_pending_pos
         )
 
     @app.route('/admin/goods-receiving/new', methods=['GET', 'POST'])
@@ -2691,6 +4103,9 @@ def create_app():
 
             receipt.total_items = total_items_count
             receipt.total_quantity = total_qty
+            record_audit('goods_received', 'goods_receipt', receipt.receipt_number, {
+                'items': total_items_count, 'quantity': total_qty, 'stock_updates': items_updated
+            })
             db.session.commit()
 
             flash(
@@ -2749,6 +4164,8 @@ def create_app():
         items_updated = 0
 
         for po_item in po.items:
+            if (po_item.status or 'pending') != 'pending':
+                continue
             ri = GoodsReceiptItem(
                 receipt_id=receipt.receipt_id,
                 equipment_id=po_item.equipment_id,
@@ -2760,6 +4177,8 @@ def create_app():
                 inventory_updated=False
             )
             db.session.add(ri)
+            po_item.status = 'received'
+            po_item.received_quantity = po_item.quantity
 
             if po_item.equipment_id:
                 eq = Equipment.query.get(po_item.equipment_id)
@@ -2779,6 +4198,10 @@ def create_app():
 
         # Update PO status
         po.status = 'received'
+        record_audit('goods_received_from_po', 'goods_receipt', receipt.receipt_number, {
+            'po_number': po.po_number, 'items': total_items, 'quantity': total_qty,
+            'stock_updates': items_updated
+        })
         db.session.commit()
 
         flash(
@@ -2815,10 +4238,18 @@ def create_app():
                             eq.status = 'borrowed'
                         rollback_count += 1
 
-            # If receipt was from PO, revert PO status back to pending
+            # If receipt was from PO, revert matching PO items & PO status back to pending
             if receipt.po_id and receipt.purchase_order:
+                deleted_names = {(it.item_name, it.equipment_id) for it in (receipt.items or [])}
+                for poi in (receipt.purchase_order.items or []):
+                    if (poi.item_name, poi.equipment_id) in deleted_names and poi.status == 'received':
+                        poi.status = 'pending'
+                        poi.received_quantity = None
                 receipt.purchase_order.status = 'pending'
 
+            record_audit('goods_receipt_deleted', 'goods_receipt', receipt.receipt_number, {
+                'inventory_rollbacks': rollback_count
+            })
             db.session.delete(receipt)
             db.session.commit()
 
@@ -2910,4 +4341,4 @@ def create_app():
 if __name__ == '__main__':
     app = create_app()
     print("ระบบยืม-คืนวัสดุและครุภัณฑ์ วิทยาลัยการอาชีพหนองหาน พร้อมทำงานที่ http://127.0.0.1:5000")
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=os.environ.get('FLASK_DEBUG', '').lower() == 'true', host='0.0.0.0', port=5000)

@@ -38,8 +38,8 @@
     <!-- Document Header -->
     <div style="padding: 2rem 2.25rem 1.5rem; border-bottom: 2px solid var(--border); display: flex; justify-content: space-between; align-items: flex-start; gap: 1.5rem; flex-wrap: wrap;">
         <div>
-            <div style="display: flex; align-items: center; gap: 0.65rem; margin-bottom: 0.35rem;">
-                <div style="font-size: 2rem;">📦</div>
+            <div style="display: flex; align-items: center; gap: 0.85rem; margin-bottom: 0.35rem;">
+                <img src="{{ url_for('static', filename='images/college_logo.jpg') }}" alt="ตราวิทยาลัยการอาชีพหนองหาน" class="doc-college-logo" style="width: 58px; height: 58px; margin-bottom: 0;">
                 <div>
                     <h2 style="font-size: 1.35rem; font-weight: 700; margin: 0; color: var(--text-main);">วิทยาลัยการอาชีพหนองหาน</h2>
                     <div style="font-size: 0.86rem; color: var(--text-muted);">ระบบงานพัสดุและครุภัณฑ์ แผนกวิชาช่างอิเล็กทรอนิกส์</div>
@@ -143,15 +143,8 @@
                                     {{ item.item_code or '-' }}
                                 </span>
                             </td>
-                            <td>
-                                <div style="font-weight: 600; color: var(--text-main);">
-                                    {{ item.item_name }}
-                                </div>
-                                {% if item.equipment %}
-                                    <div style="font-size: 0.76rem; color: var(--success); display: inline-flex; align-items: center; gap: 0.25rem;">
-                                        <span>🔗</span> เชื่อมโยงกับคลังอุปกรณ์: {{ item.equipment.equipment_code }}
-                                    </div>
-                                {% endif %}
+                            <td style="font-weight: 600; color: var(--text-main);">
+                                <span class="cell-truncate" title="{{ item.item_name }}">{{ item.item_name }}</span>
                             </td>
                             <td style="text-align: center; font-family: var(--font-numeric); font-weight: 700;">
                                 {{ item.quantity }}
@@ -166,7 +159,13 @@
                                 {{ "{:,.2f}".format(item.total_price) }}
                             </td>
                             <td style="font-size: 0.82rem; color: var(--text-muted);">
-                                {{ item.notes or '-' }}
+                                <span class="badge {{ item.status_badge_class }}">{{ item.status_display }}</span>
+                                {% if item.status == 'received' and item.received_quantity and item.received_quantity < item.quantity %}
+                                    <span>(รับจริง {{ item.received_quantity }})</span>
+                                {% elif item.status == 'cancelled' and item.cancel_reason %}
+                                    <span style="color: var(--danger);">({{ item.cancel_reason }})</span>
+                                {% endif %}
+                                {% if item.notes %} • {{ item.notes }}{% endif %}
                             </td>
                         </tr>
                     {% endfor %}
@@ -295,7 +294,7 @@
      MODAL: แก้ไขข้อมูลบริษัทคู่ค้า (Edit Supplier Modal)
      ========================================================================= -->
 <div class="modal-backdrop" id="editSupplierModal">
-    <div class="modal-box" style="max-width: 580px;">
+    <div class="modal-box">
         <div class="modal-header">
             <h3 class="modal-title">
                 <span>✏️</span> แก้ไขข้อมูลบริษัท {{ po.supplier.company_name }}

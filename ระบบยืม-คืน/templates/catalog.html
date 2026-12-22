@@ -122,9 +122,12 @@
                         <div>
                             {% if current_user %}
                                 {% if item.available_quantity > 0 and item.status == 'available' %}
-                                    <button type="button" class="btn btn-primary btn-sm"
-                                        onclick="prepareBorrowModal('{{ item.equipment_id }}', '{{ item.name }}', '{{ item.equipment_code }}', {{ item.available_quantity }}, '{{ item.image_path or '' }}')">
-                                        📝 ขอยืม
+                                    <button type="button" class="btn btn-primary btn-sm add-to-request"
+                                        data-equipment-id="{{ item.equipment_id }}"
+                                        data-name="{{ item.name }}"
+                                        data-code="{{ item.equipment_code }}"
+                                        data-available="{{ item.available_quantity }}">
+                                        ➕ เพิ่มในคำขอ
                                     </button>
                                 {% else %}
                                     <button type="button" class="btn btn-secondary btn-sm" disabled style="opacity: 0.6; cursor: not-allowed;">
@@ -151,56 +154,146 @@
     </div>
 {% endif %}
 
-<!-- Borrow Request Modal -->
-<div class="modal-backdrop" id="borrowModal">
+{% if current_user %}
+<section class="card" style="margin:0 0 1.25rem;">
+    <div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+        <div><strong>🧺 รายการที่เลือก</strong><span id="borrowCartSummary" style="margin-left:.5rem;color:var(--text-muted);">ยังไม่มีรายการ</span></div>
+        <button type="button" id="openBorrowCart" class="btn btn-primary" style="min-height:44px;">ตรวจรายการและยื่นคำขอ</button>
+    </div>
+</section>
+
+<div class="modal-backdrop" id="borrowCartModal">
     <div class="modal-box">
         <div class="modal-header">
-            <h2 class="modal-title">📝 แบบฟอร์มยื่นคำขอยืมวัสดุ/ครุภัณฑ์</h2>
-            <button type="button" class="modal-close" onclick="closeModal('borrowModal')">✕</button>
+            <h2 class="modal-title">📝 คำขอยืมอุปกรณ์</h2>
+            <button type="button" class="modal-close" onclick="closeModal('borrowCartModal')" aria-label="ปิด">✕</button>
         </div>
-        <form action="{{ url_for('submit_borrow_request') }}" method="POST">
+        <form action="{{ url_for('submit_borrow_request') }}" method="POST" id="borrowCartForm">
             <div class="modal-body">
-                <input type="hidden" name="equipment_id" id="borrowEquipmentId">
-
-                <!-- Selected Item Preview -->
-                <div style="display: flex; gap: 1rem; background: var(--bg-subtle); padding: 1rem; border-radius: var(--radius-md); margin-bottom: 1.25rem; align-items: center;">
-                    <div style="width: 70px; height: 70px; background: white; border-radius: var(--radius-sm); border: 1px solid var(--border); overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center;">
-                        <img id="borrowItemImage" src="" alt="Equipment" style="width: 100%; height: 100%; object-fit: cover;">
+                <p class="form-text">เลือกอุปกรณ์ได้หลายรายการในคำขอเดียว และกำหนดวันคืนร่วมกัน</p>
+                <div class="form-group" style="display:flex;gap:.6rem;align-items:flex-end;flex-wrap:wrap;margin:1rem 0;">
+                    <div style="flex:1;min-width:220px;">
+                        <label class="form-label" for="borrowAddItemSelect">เพิ่มวัสดุหรืออุปกรณ์</label>
+                        <select id="borrowAddItemSelect" class="form-control">
+                            <option value="">เลือกวัสดุ/อุปกรณ์ที่ต้องการเพิ่ม</option>
+                            {% for item in borrowable_items %}
+                                <option value="{{ item.equipment_id }}" data-name="{{ item.name }}" data-code="{{ item.equipment_code }}" data-available="{{ item.available_quantity }}">
+                                    {{ item.name }} ({{ item.equipment_code }}) — พร้อม {{ item.available_quantity }} ชิ้น
+                                </option>
+                            {% endfor %}
+                        </select>
                     </div>
-                    <div>
-                        <div id="borrowItemCode" style="font-size: 0.75rem; font-family: monospace; color: var(--text-muted);"></div>
-                        <div id="borrowItemName" style="font-weight: 700; font-size: 0.95rem; color: var(--text-main);"></div>
-                        <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem;">
-                            จำนวนที่พร้อมให้ยืม: <span id="borrowMaxQtyText" style="font-weight: 700; color: var(--success);"></span> ชิ้น
-                        </div>
-                    </div>
+                    <button type="button" id="addBorrowLine" class="btn btn-secondary" style="min-height:44px;white-space:nowrap;">
+                        <span aria-hidden="true">＋</span> เพิ่มรายการ
+                    </button>
                 </div>
-
+                <div id="borrowCartItems" style="display:grid;gap:.65rem;margin:1rem 0;"></div>
                 <div class="form-row">
                     <div class="form-group">
-                        <label class="form-label">จำนวนที่ต้องการยืม <span style="color: var(--danger);">*</span></label>
-                        <input type="number" name="quantity" id="borrowQuantityInput" class="form-control" value="1" min="1" required>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">กำหนดส่งคืนภายในวันที่ <span style="color: var(--danger);">*</span></label>
+                        <label class="form-label" for="borrowReturnDate">กำหนดส่งคืนภายในวันที่</label>
                         <input type="date" name="expected_return_date" id="borrowReturnDate" class="form-control" required>
                     </div>
+                    <div class="form-group">
+                        <label class="form-label" for="borrowPurpose">วัตถุประสงค์ในการขอยืม</label>
+                        <textarea name="purpose" id="borrowPurpose" class="form-control" rows="2" maxlength="255" placeholder="ระบุเหตุผลการขอยืม" required></textarea>
+                    </div>
                 </div>
-
-                <div class="form-group">
-                    <label class="form-label">วัตถุประสงค์ในการขอยืม <span style="color: var(--danger);">*</span></label>
-                    <textarea name="purpose" class="form-control" rows="3" placeholder="ระบุเหตุผล เช่น ใช้ในรายวิชาโครงการ, งานแข่งขันทักษะวิชาชีพ หรือปฏิบัติการทดลอง" required></textarea>
-                </div>
-
-                <div style="background: var(--warning-bg); border: 1px solid var(--warning-border); padding: 0.75rem 1rem; border-radius: var(--radius-md); font-size: 0.8rem; color: var(--warning);">
-                    ⚠️ <strong>เงื่อนไขการยืม:</strong> ผู้ยืมต้องนำอุปกรณ์ส่งคืนภายในกำหนดเวลา หากเกินกำหนดจะมีค่าปรับวันละ 100 บาท ตามระเบียบของวิทยาลัยการอาชีพหนองหาน
+                <div style="background:var(--warning-bg);border:1px solid var(--warning-border);padding:.75rem 1rem;border-radius:var(--radius-md);font-size:.82rem;color:var(--warning);">
+                    ⚠️ คำขอจะถูกส่งให้เจ้าหน้าที่พิจารณาพร้อมกันทุกรายการ
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="closeModal('borrowModal')">ยกเลิก</button>
-                <button type="submit" class="btn btn-primary">ส่งคำขอยืม</button>
+                <button type="button" class="btn btn-secondary" onclick="closeModal('borrowCartModal')">เลือกต่อ</button>
+                <button type="submit" id="submitBorrowCart" class="btn btn-primary">ส่งคำขอยืม</button>
             </div>
         </form>
     </div>
 </div>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+{% if current_user %}
+<script>
+(() => {
+    const userId = document.body.dataset.userId || 'guest';
+    const storageKey = `borrow-request-cart-${userId}`;
+    const itemsEl = document.getElementById('borrowCartItems');
+    const summaryEl = document.getElementById('borrowCartSummary');
+    const submitButton = document.getElementById('submitBorrowCart');
+    const addItemSelect = document.getElementById('borrowAddItemSelect');
+    let cart = {};
+    try { cart = JSON.parse(localStorage.getItem(storageKey) || '{}') || {}; } catch (_) { cart = {}; }
+
+    function persist() { localStorage.setItem(storageKey, JSON.stringify(cart)); render(); }
+    function render() {
+        itemsEl.replaceChildren();
+        const rows = Object.values(cart);
+        const total = rows.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+        summaryEl.textContent = rows.length ? `${rows.length} รายการ รวม ${total} ชิ้น` : 'ยังไม่มีรายการ';
+        submitButton.disabled = !rows.length;
+        rows.forEach(item => {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) 110px 44px;gap:.6rem;align-items:center;padding:.7rem;border:1px solid var(--border);border-radius:var(--radius-md);';
+            const label = document.createElement('div');
+            const name = document.createElement('strong'); name.textContent = item.name;
+            const code = document.createElement('div'); code.className = 'form-text'; code.textContent = `${item.code} · พร้อม ${item.available} ชิ้น`;
+            label.append(name, code);
+            const quantity = document.createElement('input');
+            quantity.type = 'number'; quantity.name = 'quantities[]'; quantity.className = 'form-control';
+            quantity.min = '1'; quantity.max = String(item.available); quantity.value = String(item.quantity);
+            quantity.setAttribute('aria-label', `จำนวน ${item.name}`);
+            quantity.addEventListener('change', () => {
+                item.quantity = Math.min(item.available, Math.max(1, Number(quantity.value) || 1));
+                persist();
+            });
+            const id = document.createElement('input'); id.type = 'hidden'; id.name = 'equipment_ids[]'; id.value = item.id;
+            const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn btn-secondary';
+            remove.style.minHeight = '44px'; remove.textContent = 'ลบ'; remove.setAttribute('aria-label', `นำ ${item.name} ออกจากคำขอ`);
+            remove.addEventListener('click', () => { delete cart[item.id]; persist(); });
+            row.append(label, quantity, remove, id);
+            itemsEl.append(row);
+        });
+    }
+
+    document.querySelectorAll('.add-to-request').forEach(button => button.addEventListener('click', () => {
+        const id = button.dataset.equipmentId;
+        const existing = cart[id];
+        if (existing) existing.quantity = Math.min(Number(existing.available), Number(existing.quantity) + 1);
+        else cart[id] = { id, name: button.dataset.name, code: button.dataset.code,
+            available: Number(button.dataset.available), quantity: 1 };
+        persist();
+        button.textContent = existing ? '✓ เพิ่มจำนวนแล้ว' : '✓ เพิ่มแล้ว';
+        setTimeout(() => { button.textContent = '➕ เพิ่มในคำขอ'; }, 1200);
+    }));
+
+    document.getElementById('addBorrowLine').addEventListener('click', () => {
+        const option = addItemSelect.selectedOptions[0];
+        if (!option || !option.value) {
+            addItemSelect.focus();
+            return;
+        }
+        const id = option.value;
+        const existing = cart[id];
+        if (existing) existing.quantity = Math.min(existing.available, existing.quantity + 1);
+        else cart[id] = { id, name: option.dataset.name, code: option.dataset.code,
+            available: Number(option.dataset.available), quantity: 1 };
+        persist();
+        addItemSelect.value = '';
+        addItemSelect.focus();
+    });
+
+    document.getElementById('openBorrowCart').addEventListener('click', () => {
+        render();
+        const dateInput = document.getElementById('borrowReturnDate');
+        if (!dateInput.value) {
+            const date = new Date(); date.setDate(date.getDate() + 3);
+            dateInput.value = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+        }
+        openModal('borrowCartModal');
+    });
+    render();
+})();
+</script>
+{% endif %}
 {% endblock %}

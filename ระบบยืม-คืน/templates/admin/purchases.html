@@ -52,14 +52,14 @@
     </div>
 </div>
 
-<!-- Search & Status Filter -->
+<!-- Search, Status & Date Filter -->
 <div class="card" style="margin-bottom: 1.5rem;">
     <div class="card-body" style="padding: 1rem 1.25rem;">
-        <form method="GET" action="{{ url_for('purchase_orders_list') }}" style="display: flex; gap: 1rem; flex-wrap: wrap; align-items: center;">
-            <div style="flex: 2; min-width: 240px;">
+        <form method="GET" action="{{ url_for('purchase_orders_list') }}" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
+            <div style="flex: 2; min-width: 220px;">
                 <input type="text" name="q" value="{{ search_query }}" class="form-control" placeholder="ค้นหาเลขที่ PO หรือชื่อบริษัทคู่ค้า...">
             </div>
-            <div style="flex: 1; min-width: 180px;">
+            <div style="flex: 1; min-width: 160px;">
                 <select name="status" class="form-control" onchange="this.form.submit()">
                     <option value="all" {% if status_filter == 'all' %}selected{% endif %}>ทุกสถานะ (ทั้งหมด)</option>
                     <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>รอรับพัสดุ</option>
@@ -67,90 +67,71 @@
                     <option value="cancelled" {% if status_filter == 'cancelled' %}selected{% endif %}>ยกเลิกคำสั่งซื้อ</option>
                 </select>
             </div>
+            <div style="display: flex; align-items: center; gap: 0.4rem;">
+                <label for="poStartDate" style="font-size: 0.82rem; color: var(--text-muted); white-space: nowrap;">ตั้งแต่วันที่</label>
+                <input type="date" id="poStartDate" name="start_date" value="{{ start_date }}" class="form-control" style="width: auto;" onchange="this.form.submit()">
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.4rem;">
+                <label for="poEndDate" style="font-size: 0.82rem; color: var(--text-muted); white-space: nowrap;">ถึงวันที่</label>
+                <input type="date" id="poEndDate" name="end_date" value="{{ end_date }}" class="form-control" style="width: auto;" onchange="this.form.submit()">
+            </div>
             <button type="submit" class="btn btn-primary btn-sm">
                 <span>🔍</span> ค้นหา
             </button>
-            {% if search_query or status_filter != 'all' %}
+            {% if search_query or status_filter != 'all' or start_date or end_date %}
                 <a href="{{ url_for('purchase_orders_list') }}" class="btn btn-secondary btn-sm">ล้างตัวกรอง</a>
             {% endif %}
         </form>
     </div>
 </div>
 
-<!-- Orders Table -->
+<!-- Orders Table (2-step: Compact 5-Column Single-Line Table, Click Row to View Details & Process Per Item) -->
 <div class="card">
-    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; padding: 1.15rem 1.35rem;">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 1.15rem 1.35rem;">
         <div style="font-weight: 700; font-family: var(--font-heading); font-size: 1.05rem; display: flex; align-items: center; gap: 0.5rem;">
             <span>📑</span> ประวัติการสั่งซื้อพัสดุและครุภัณฑ์
-            <span class="badge badge-secondary" style="font-size: 0.75rem;">{{ orders|length }} รายการ</span>
+            <span class="badge badge-secondary" style="font-size: 0.75rem;">{{ grouped_orders|length }} รายการ</span>
         </div>
-        <div>
-            <a href="{{ url_for('purchase_order_new') }}" class="btn btn-primary btn-sm">
-                <span>+</span> สั่งซื้อใหม่
-            </a>
-        </div>
+        <span style="font-size: 0.78rem; color: var(--text-muted);">👆 คลิกที่แถวรายการเพื่อดูรายละเอียด ตรวจรับ/ยกเลิกทีละรายการ หรือพิมพ์ใบสั่งซื้อ</span>
     </div>
     <div class="card-body" style="padding: 0;">
-        {% if orders %}
+        {% if grouped_orders %}
             <div class="table-responsive">
                 <table class="table">
                     <thead>
                         <tr>
-                            <th style="width: 140px;">เลขที่ใบสั่งซื้อ</th>
-                            <th style="width: 110px;">วันที่สั่ง</th>
+                            <th>เลขที่ใบสั่งซื้อ</th>
                             <th>บริษัทคู่ค้า / ผู้จัดจำหน่าย</th>
-                            <th style="width: 120px; text-align: center;">จำนวนรายการ</th>
-                            <th style="text-align: right; width: 130px;">ยอดรวมสุทธิ</th>
-                            <th style="width: 130px;">ผู้สั่งซื้อ</th>
-                            <th style="width: 130px; text-align: center;">สถานะ</th>
-                            <th style="width: 160px; text-align: center;">การจัดการ</th>
+                            <th>จำนวน</th>
+                            <th>วันที่สั่ง</th>
+                            <th>สถานะ</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for po in orders %}
-                            <tr>
+                        {% for grp in grouped_orders %}
+                            {% set st_rec = grp.items|selectattr('status', 'equalto', 'received')|list|length if grp.items else 0 %}
+                            {% set st_can = grp.items|selectattr('status', 'equalto', 'cancelled')|list|length if grp.items else 0 %}
+                            {% set st_pen = grp.items|selectattr('status', 'equalto', 'pending')|list|length if grp.items else 0 %}
+                            <tr data-group-id="{{ grp.group_id }}"
+                                onclick="openPurchaseDetailModal(this.dataset.groupId)"
+                                style="cursor: pointer;"
+                                title="คลิกเพื่อดูรายละเอียดและจัดการใบสั่งซื้อ {{ grp.po_number }}">
+                                <td style="font-family: var(--font-numeric); font-weight: 700; color: var(--accent-blue);">
+                                    {{ grp.po_number }}{% if grp.orders|length > 1 %} <span class="badge badge-secondary">+{{ grp.orders|length - 1 }}</span>{% endif %}
+                                </td>
+                                <td style="font-weight: 600; color: var(--text-main);">
+                                    <span class="cell-truncate" title="{{ grp.supplier.company_name }}">{{ grp.supplier.company_name }}</span>
+                                </td>
+                                <td><strong>{{ grp.items|length }}</strong> รายการ ({{ grp.items_count }} ชิ้น)</td>
+                                <td style="font-family: var(--font-numeric);">{{ grp.order_date.strftime('%d/%m/%Y') }}</td>
                                 <td>
-                                    <a href="{{ url_for('purchase_order_detail', po_id=po.po_id) }}" style="font-family: var(--font-numeric); font-weight: 700; text-decoration: none; color: var(--accent-blue);">
-                                        {{ po.po_number }}
-                                    </a>
-                                </td>
-                                <td style="font-size: 0.82rem; color: var(--text-muted); font-family: var(--font-numeric);">
-                                    {{ po.order_date.strftime('%d/%m/%Y') }}
-                                </td>
-                                <td>
-                                    <div style="font-weight: 600; color: var(--text-main);">
-                                        {{ po.supplier.company_name }}
-                                    </div>
-                                    <div style="font-size: 0.78rem; color: var(--text-muted);">
-                                        {% if po.supplier.contact_name %}ผู้ติดต่อ: {{ po.supplier.contact_name }}{% endif %}
-                                        {% if po.supplier.phone %} • 📞 {{ po.supplier.phone }}{% endif %}
-                                    </div>
-                                </td>
-                                <td style="text-align: center;">
-                                    <span class="badge badge-secondary" style="font-family: var(--font-numeric); font-weight: 600;">
-                                        {{ po.items|length }} รายการ ({{ po.items_count }} ชิ้น)
-                                    </span>
-                                </td>
-                                <td style="text-align: right; font-family: var(--font-numeric); font-weight: 700; color: var(--text-main);">
-                                    ฿{{ "{:,.2f}".format(po.total_amount) }}
-                                </td>
-                                <td>
-                                    <span style="font-size: 0.85rem;">{{ po.creator.full_name }}</span>
-                                </td>
-                                <td style="text-align: center;">
-                                    <span class="badge {{ po.status_badge_class }}">
-                                        {{ po.status_display }}
-                                    </span>
-                                </td>
-                                <td style="text-align: center;">
-                                    <div style="display: flex; gap: 0.4rem; justify-content: center;">
-                                        <a href="{{ url_for('purchase_order_detail', po_id=po.po_id) }}" class="btn btn-secondary btn-sm" title="ดูรายละเอียดใบสั่งซื้อ" style="padding: 0.3rem 0.55rem; font-size: 0.78rem;">
-                                            <span>👁️</span> ดูข้อมูล
-                                        </a>
-                                        <a href="{{ url_for('purchase_order_new', reorder_from=po.po_id) }}" class="btn btn-secondary btn-sm" title="สั่งซื้อซ้ำจากรายการนี้" style="padding: 0.3rem 0.55rem; font-size: 0.78rem;">
-                                            <span>🔄</span> สั่งซ้ำ
-                                        </a>
-                                    </div>
+                                    {% if st_rec > 0 and st_can > 0 and st_pen == 0 %}
+                                        <span class="badge badge-info">ตรวจรับบางส่วน ({{ st_rec }}/{{ st_rec + st_can }})</span>
+                                    {% elif st_pen > 0 and (st_rec > 0 or st_can > 0) %}
+                                        <span class="badge badge-warning">รอตรวจรับบางส่วน (เหลือ {{ st_pen }})</span>
+                                    {% else %}
+                                        <span class="badge {{ grp.status_badge_class }}">{{ grp.status_display }}</span>
+                                    {% endif %}
                                 </td>
                             </tr>
                         {% endfor %}
@@ -175,4 +156,458 @@
         {% endif %}
     </div>
 </div>
+
+<!-- Step 2: Full-Screen Purchase Order Detail & Per-Item Receive/Cancel Modal -->
+<div class="modal-backdrop" id="purchaseDetailModal">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h2 class="modal-title">🛒 รายละเอียดคำสั่งซื้อ <span id="poDetailCode" style="font-family: monospace; color: var(--accent-blue);"></span></h2>
+            <button type="button" class="modal-close" onclick="closeModal('purchaseDetailModal')" aria-label="ปิด">✕</button>
+        </div>
+        <div class="modal-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.15rem; margin-bottom: 1.25rem; font-size: 0.9rem;">
+                <div><strong>บริษัทคู่ค้า:</strong> <span id="poDetailSupplier"></span></div>
+                <div><strong>ผู้ติดต่อ:</strong> <span id="poDetailContact"></span></div>
+                <div><strong>โทรศัพท์:</strong> <span id="poDetailPhone"></span></div>
+                <div><strong>ผู้จัดทำคำสั่งซื้อ:</strong> <span id="poDetailCreator"></span></div>
+                <div><strong>วันที่สั่งซื้อ:</strong> <span id="poDetailOrderDate"></span></div>
+                <div><strong>กำหนดส่งมอบ:</strong> <span id="poDetailDeliveryDate"></span></div>
+                <div><strong>ยอดรวมสุทธิ:</strong> <strong id="poDetailTotalAmount" style="color: var(--primary);"></strong></div>
+                <div><strong>สถานะ:</strong> <span id="poDetailStatusBadge"></span></div>
+            </div>
+
+            <div id="poDetailNoteCard" class="card" style="display: none; margin-bottom: 1.25rem;">
+                <div class="card-header"><h3 class="card-title">📝 หมายเหตุประกอบการสั่งซื้อ</h3></div>
+                <div class="card-body" id="poDetailNoteBody" style="font-size: 0.92rem; color: var(--text-body);"></div>
+            </div>
+
+            <div class="card" style="margin-bottom: 1.25rem;">
+                <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                    <h3 class="card-title">🛠️ รายการวัสดุ / ครุภัณฑ์ที่สั่งซื้อ (<span id="poDetailCountSummary"></span>)</h3>
+                    <div id="poQuickSelectBar" style="display: none; gap: 0.45rem; flex-wrap: wrap; align-items: center;">
+                        <label style="font-size: 0.82rem; display: inline-flex; align-items: center; gap: 0.35rem; margin-right: 0.5rem; cursor: pointer;">
+                            <input type="checkbox" id="poUpdateInventoryCheck" checked> เพิ่มสต็อกเข้าคลังอัตโนมัติ
+                        </label>
+                        <button type="button" class="btn btn-success btn-sm" onclick="setAllPoDecisions('received')">✓ ตรวจรับทั้งหมด</button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="setAllPoDecisions('cancelled')">✕ ยกเลิกทั้งหมด</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="setAllPoDecisions('')">↺ ล้างการเลือก</button>
+                    </div>
+                </div>
+                <div class="card-body" style="padding: 0;">
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>รหัส / รุ่น</th>
+                                    <th>ชื่อรายการวัสดุ / ครุภัณฑ์</th>
+                                    <th>จำนวนที่สั่ง / รับจริง</th>
+                                    <th>ราคาต่อหน่วย</th>
+                                    <th>ราคารวม</th>
+                                    <th style="min-width: 260px;">การตรวจรับ / ยกเลิกแต่ละรายการ</th>
+                                </tr>
+                            </thead>
+                            <tbody id="poDetailItemsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div id="poDetailCancelCard" class="card" style="display: none; border-color: var(--danger-border); margin-bottom: 1.25rem;">
+                <div class="card-header"><h3 class="card-title" style="color: var(--danger);">❌ เหตุผลกลางกรณียกเลิกรายการ (ใช้กับรายการที่ไม่ได้ระบุเหตุผลแยก)</h3></div>
+                <div class="card-body">
+                    <textarea id="poInlineCancelReason" class="form-control" rows="2" placeholder="เช่น ยกเลิกเนื่องจากเปลี่ยนรุ่น, สินค้าหมด หรือสั่งซื้อใหม่แล้ว"></textarea>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header"><h3 class="card-title">🖨️ เอกสารใบสั่งซื้อและการสั่งซ้ำ</h3></div>
+                <div class="card-body" id="poDetailDocsBody" style="display: flex; flex-wrap: wrap; gap: 0.5rem;"></div>
+            </div>
+        </div>
+        <div class="modal-footer" id="poDetailFooter" style="justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary" onclick="closeModal('purchaseDetailModal')">ปิด</button>
+        </div>
+    </div>
+</div>
+
+<script id="purchasesDetailJson" type="application/json">
+{
+{% for grp in grouped_orders %}
+    {{ grp.group_id|tojson }}: {
+        "group_id": {{ grp.group_id|tojson }},
+        "po_id": {{ grp.po_id }},
+        "po_number": {{ grp.po_number|tojson }},
+        "supplier_name": {{ grp.supplier.company_name|tojson }},
+        "contact_name": {{ (grp.supplier.contact_name or '-')|tojson }},
+        "phone": {{ (grp.supplier.phone or '-')|tojson }},
+        "creator_name": {{ grp.creator.full_name|tojson }},
+        "order_date": {{ grp.order_date.strftime('%d/%m/%Y %H:%M น.')|tojson }},
+        "delivery_date": {{ (grp.expected_delivery_date.strftime('%d/%m/%Y') if grp.expected_delivery_date else '-')|tojson }},
+        "total_amount": {{ grp.total_amount or 0.0 }},
+        "note": {{ (grp.note or '')|tojson }},
+        "status": {{ grp.status|tojson }},
+        "status_display": {{ grp.status_display|tojson }},
+        "status_badge_class": {{ grp.status_badge_class|tojson }},
+        "decide_url": {{ url_for('decide_purchase_order', po_id=grp.po_id)|tojson }},
+        "orders": [
+            {% for p in grp.orders %}
+            {
+                "po_id": {{ p.po_id }},
+                "po_number": {{ p.po_number|tojson }},
+                "detail_url": {{ url_for('purchase_order_detail', po_id=p.po_id)|tojson }},
+                "reorder_url": {{ url_for('purchase_order_new', reorder_from=p.po_id)|tojson }}
+            }{% if not loop.last %},{% endif %}
+            {% endfor %}
+        ],
+        "items": [
+            {% for item in grp.items %}
+            {
+                "item_id": {{ item.item_id }},
+                "code": {{ (item.item_code or '-')|tojson }},
+                "name": {{ item.item_name|tojson }},
+                "quantity": {{ item.quantity }},
+                "received_quantity": {{ item.received_quantity|tojson }},
+                "unit": {{ (item.unit or 'ชิ้น')|tojson }},
+                "unit_price": {{ item.unit_price or 0.0 }},
+                "total_price": {{ item.total_price or 0.0 }},
+                "has_equipment": {{ (item.equipment_id is not none)|tojson }},
+                "status": {{ (item.status or 'pending')|tojson }},
+                "status_display": {{ item.status_display|tojson }},
+                "status_badge_class": {{ item.status_badge_class|tojson }},
+                "cancel_reason": {{ (item.cancel_reason or '')|tojson }}
+            }{% if not loop.last %},{% endif %}
+            {% endfor %}
+        ]
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+}
+</script>
+
+<script>
+const PURCHASES_DETAIL_MAP = JSON.parse(document.getElementById('purchasesDetailJson').textContent || '{}');
+let CURRENT_PO_GROUP = null;
+let PO_DECISIONS = {};
+
+function getPoRow(itemId) {
+    return document.querySelector(`#poDetailItemsBody tr[data-item-id="${itemId}"]`);
+}
+
+function updatePoDecisionSummary() {
+    if (!CURRENT_PO_GROUP) return;
+    const pendingItems = CURRENT_PO_GROUP.items.filter(it => it.status === 'pending');
+    let recCount = 0;
+    let canCount = 0;
+    let waitCount = 0;
+    pendingItems.forEach(it => {
+        const d = PO_DECISIONS[it.item_id]?.decision || '';
+        if (d === 'received') recCount++;
+        else if (d === 'cancelled') canCount++;
+        else waitCount++;
+    });
+
+    const cancelCard = document.getElementById('poDetailCancelCard');
+    if (cancelCard) cancelCard.style.display = canCount > 0 ? 'block' : 'none';
+
+    const sumEl = document.getElementById('poDecisionSummary');
+    if (sumEl) {
+        const parts = [];
+        if (recCount > 0) parts.push(`✅ ตรวจรับ ${recCount} รายการ`);
+        if (canCount > 0) parts.push(`❌ ยกเลิก ${canCount} รายการ`);
+        if (waitCount > 0) parts.push(`⏳ ค้างรอ ${waitCount} รายการ`);
+        sumEl.textContent = parts.join('  •  ') || 'เลือกรายการที่ต้องการตรวจรับหรือยกเลิก';
+    }
+    const confirmBtn = document.getElementById('poConfirmDecisionsBtn');
+    if (confirmBtn) confirmBtn.disabled = (recCount + canCount === 0);
+}
+
+function setPoItemDecision(itemId, decision, forceMode = false) {
+    const cur = PO_DECISIONS[itemId]?.decision || '';
+    const next = forceMode ? decision : ((cur === decision) ? '' : decision);
+    if (!PO_DECISIONS[itemId]) PO_DECISIONS[itemId] = { decision: '' };
+    PO_DECISIONS[itemId].decision = next;
+
+    const tr = getPoRow(itemId);
+    if (tr) {
+        const btnRec = tr.querySelector('.btn-po-receive');
+        const btnCan = tr.querySelector('.btn-po-cancel');
+        const qtyWrap = tr.querySelector('.po-qty-wrap');
+        const reasonInput = tr.querySelector('.po-cancel-reason');
+
+        if (btnRec) {
+            btnRec.className = next === 'received'
+                ? 'btn btn-success btn-sm btn-po-receive'
+                : 'btn btn-secondary btn-sm btn-po-receive';
+        }
+        if (btnCan) {
+            btnCan.className = next === 'cancelled'
+                ? 'btn btn-danger btn-sm btn-po-cancel'
+                : 'btn btn-secondary btn-sm btn-po-cancel';
+        }
+        if (qtyWrap) qtyWrap.style.display = next === 'received' ? 'inline-flex' : 'none';
+        if (reasonInput) reasonInput.style.display = next === 'cancelled' ? 'block' : 'none';
+        tr.style.background = next === 'received'
+            ? 'rgba(16, 185, 129, 0.08)'
+            : (next === 'cancelled' ? 'rgba(239, 68, 68, 0.08)' : '');
+    }
+    updatePoDecisionSummary();
+}
+
+function setAllPoDecisions(decision) {
+    if (!CURRENT_PO_GROUP) return;
+    CURRENT_PO_GROUP.items.forEach(it => {
+        if (it.status !== 'pending') return;
+        setPoItemDecision(it.item_id, decision, true);
+    });
+    updatePoDecisionSummary();
+}
+
+function submitPoDecisions(grp) {
+    const payload = [];
+    let recCount = 0;
+    let canCount = 0;
+
+    grp.items.forEach(it => {
+        if (it.status !== 'pending') return;
+        const st = PO_DECISIONS[it.item_id];
+        if (!st || !st.decision) return;
+        const tr = getPoRow(it.item_id);
+        const qtyInput = tr ? tr.querySelector('.po-qty-input') : null;
+        const reasonInput = tr ? tr.querySelector('.po-cancel-reason') : null;
+        const recQty = qtyInput ? Math.max(1, Math.min(it.quantity, parseInt(qtyInput.value || it.quantity, 10) || it.quantity)) : it.quantity;
+        const reasonText = reasonInput ? reasonInput.value.trim() : '';
+
+        if (st.decision === 'received') recCount++;
+        if (st.decision === 'cancelled') canCount++;
+        payload.push({
+            item_id: it.item_id,
+            decision: st.decision,
+            received_quantity: recQty,
+            reason: reasonText
+        });
+    });
+
+    if (payload.length === 0) {
+        alert('กรุณาเลือกตรวจรับหรือยกเลิกอย่างน้อย 1 รายการก่อนบันทึก');
+        return;
+    }
+
+    if (!confirm(`ยืนยันการดำเนินการคำสั่งซื้อ ${grp.po_number}?\n• ตรวจรับ: ${recCount} รายการ\n• ยกเลิก: ${canCount} รายการ`)) {
+        return;
+    }
+
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = grp.decide_url;
+
+    const decInput = document.createElement('input');
+    decInput.type = 'hidden';
+    decInput.name = 'decisions_json';
+    decInput.value = JSON.stringify(payload);
+    form.appendChild(decInput);
+
+    const updInv = document.getElementById('poUpdateInventoryCheck')?.checked ? '1' : '0';
+    const invInput = document.createElement('input');
+    invInput.type = 'hidden';
+    invInput.name = 'update_inventory';
+    invInput.value = updInv;
+    form.appendChild(invInput);
+
+    const defCancel = (document.getElementById('poInlineCancelReason')?.value || '').trim();
+    const defInput = document.createElement('input');
+    defInput.type = 'hidden';
+    defInput.name = 'default_cancel_reason';
+    defInput.value = defCancel;
+    form.appendChild(defInput);
+
+    document.body.appendChild(form);
+    form.submit();
+}
+
+function openPurchaseDetailModal(groupId) {
+    const grp = PURCHASES_DETAIL_MAP[String(groupId)];
+    if (!grp) return;
+
+    CURRENT_PO_GROUP = grp;
+    PO_DECISIONS = {};
+
+    const totalQty = grp.items.reduce((s, it) => s + Number(it.quantity || 0), 0);
+    document.getElementById('poDetailCode').textContent = grp.orders.length > 1
+        ? `${grp.po_number} (+${grp.orders.length - 1} ใบ)`
+        : grp.po_number;
+    document.getElementById('poDetailSupplier').textContent = grp.supplier_name;
+    document.getElementById('poDetailContact').textContent = grp.contact_name;
+    document.getElementById('poDetailPhone').textContent = grp.phone;
+    document.getElementById('poDetailCreator').textContent = grp.creator_name;
+    document.getElementById('poDetailOrderDate').textContent = grp.order_date;
+    document.getElementById('poDetailDeliveryDate').textContent = grp.delivery_date;
+    document.getElementById('poDetailTotalAmount').textContent = `฿${Number(grp.total_amount || 0).toLocaleString('th-TH', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+    document.getElementById('poDetailStatusBadge').innerHTML = `<span class="badge ${grp.status_badge_class}">${grp.status_display}</span>`;
+    document.getElementById('poDetailCountSummary').textContent = `${grp.items.length} รายการ • รวม ${totalQty} ชิ้น`;
+
+    const noteCard = document.getElementById('poDetailNoteCard');
+    const noteBody = document.getElementById('poDetailNoteBody');
+    if (grp.note && grp.note.trim()) {
+        noteCard.style.display = 'block';
+        noteBody.textContent = grp.note;
+    } else {
+        noteCard.style.display = 'none';
+    }
+
+    const hasPending = grp.items.some(it => it.status === 'pending');
+    const quickBar = document.getElementById('poQuickSelectBar');
+    if (quickBar) quickBar.style.display = hasPending ? 'flex' : 'none';
+
+    const tbody = document.getElementById('poDetailItemsBody');
+    tbody.replaceChildren();
+
+    grp.items.forEach(item => {
+        const tr = document.createElement('tr');
+        tr.dataset.itemId = String(item.item_id);
+
+        const tdCode = document.createElement('td');
+        tdCode.style.fontFamily = 'monospace';
+        tdCode.textContent = item.code;
+
+        const tdName = document.createElement('td');
+        tdName.style.fontWeight = '600';
+        tdName.textContent = item.name;
+
+        const tdQty = document.createElement('td');
+        const qtySpan = document.createElement('span');
+        qtySpan.textContent = `${item.quantity} ${item.unit}`;
+        tdQty.appendChild(qtySpan);
+
+        if (item.status === 'pending' && item.quantity > 1) {
+            const qtyWrap = document.createElement('div');
+            qtyWrap.className = 'po-qty-wrap';
+            qtyWrap.style.cssText = 'display: none; align-items: center; gap: 0.35rem; margin-left: 0.55rem; font-size: 0.82rem; color: var(--success);';
+            const lbl = document.createElement('span');
+            lbl.textContent = 'รับจริง:';
+            const num = document.createElement('input');
+            num.type = 'number';
+            num.className = 'form-control po-qty-input';
+            num.min = '1';
+            num.max = String(item.quantity);
+            num.value = String(item.quantity);
+            num.style.cssText = 'width: 62px; padding: 0.18rem 0.4rem; height: auto;';
+            qtyWrap.append(lbl, num);
+            tdQty.appendChild(qtyWrap);
+        } else if (item.status === 'received' && item.received_quantity && item.received_quantity < item.quantity) {
+            const note = document.createElement('span');
+            note.style.cssText = 'margin-left: 0.45rem; font-size: 0.8rem; color: var(--success);';
+            note.textContent = `(รับจริง ${item.received_quantity})`;
+            tdQty.appendChild(note);
+        }
+
+        const tdPrice = document.createElement('td');
+        tdPrice.textContent = `฿${Number(item.unit_price || 0).toLocaleString('th-TH', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+
+        const tdTotal = document.createElement('td');
+        tdTotal.style.fontWeight = '700';
+        tdTotal.textContent = `฿${Number(item.total_price || 0).toLocaleString('th-TH', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+
+        const tdDecide = document.createElement('td');
+        if (item.status === 'pending') {
+            PO_DECISIONS[item.item_id] = { decision: '' };
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;';
+
+            const btnRec = document.createElement('button');
+            btnRec.type = 'button';
+            btnRec.className = 'btn btn-secondary btn-sm btn-po-receive';
+            btnRec.textContent = '✓ ตรวจรับ';
+            btnRec.onclick = () => setPoItemDecision(item.item_id, 'received');
+
+            const btnCan = document.createElement('button');
+            btnCan.type = 'button';
+            btnCan.className = 'btn btn-secondary btn-sm btn-po-cancel';
+            btnCan.textContent = '✕ ยกเลิก';
+            btnCan.onclick = () => setPoItemDecision(item.item_id, 'cancelled');
+
+            const reasonInput = document.createElement('input');
+            reasonInput.type = 'text';
+            reasonInput.className = 'form-control po-cancel-reason';
+            reasonInput.placeholder = 'เหตุผลที่ยกเลิก (ไม่บังคับ)';
+            reasonInput.style.cssText = 'display: none; min-width: 185px; max-width: 250px; padding: 0.25rem 0.55rem; font-size: 0.82rem; height: auto;';
+
+            wrap.append(btnRec, btnCan, reasonInput);
+            tdDecide.appendChild(wrap);
+        } else {
+            const badge = document.createElement('span');
+            badge.className = `badge ${item.status_badge_class}`;
+            badge.textContent = item.status === 'received' ? '✓ ตรวจรับแล้ว' : (item.status === 'cancelled' ? '✕ ยกเลิกแล้ว' : item.status_display);
+            tdDecide.appendChild(badge);
+            if (item.status === 'cancelled' && item.cancel_reason) {
+                const rn = document.createElement('span');
+                rn.style.cssText = 'margin-left: 0.45rem; font-size: 0.8rem; color: var(--danger);';
+                rn.textContent = `(${item.cancel_reason})`;
+                tdDecide.appendChild(rn);
+            }
+        }
+
+        tr.append(tdCode, tdName, tdQty, tdPrice, tdTotal, tdDecide);
+        tbody.appendChild(tr);
+    });
+
+    const cancelCard = document.getElementById('poDetailCancelCard');
+    const cancelInput = document.getElementById('poInlineCancelReason');
+    if (cancelCard) cancelCard.style.display = 'none';
+    if (cancelInput) cancelInput.value = '';
+
+    const docsBody = document.getElementById('poDetailDocsBody');
+    docsBody.replaceChildren();
+    grp.orders.forEach(po => {
+        const detLink = document.createElement('a');
+        detLink.href = po.detail_url;
+        detLink.className = 'btn btn-secondary btn-sm';
+        detLink.textContent = `🖨️ ดูเอกสาร / พิมพ์ใบสั่งซื้อ (${po.po_number})`;
+
+        const reLink = document.createElement('a');
+        reLink.href = po.reorder_url;
+        reLink.className = 'btn btn-secondary btn-sm';
+        reLink.textContent = `🔄 สั่งซื้อซ้ำ (${po.po_number})`;
+
+        docsBody.append(detLink, reLink);
+    });
+
+    const footer = document.getElementById('poDetailFooter');
+    footer.replaceChildren();
+    if (hasPending) {
+        const sumSpan = document.createElement('span');
+        sumSpan.id = 'poDecisionSummary';
+        sumSpan.style.cssText = 'font-size: 0.88rem; color: var(--text-muted); font-weight: 600;';
+        sumSpan.textContent = 'เลือกรายการที่ต้องการตรวจรับหรือยกเลิก';
+
+        const btnWrap = document.createElement('div');
+        btnWrap.style.cssText = 'display: flex; gap: 0.6rem; align-items: center; margin-left: auto;';
+
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.id = 'poConfirmDecisionsBtn';
+        confirmBtn.className = 'btn btn-primary';
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = '💾 ยืนยันผลการดำเนินการ';
+        confirmBtn.onclick = () => submitPoDecisions(grp);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn btn-secondary';
+        closeBtn.textContent = 'ปิด';
+        closeBtn.onclick = () => closeModal('purchaseDetailModal');
+
+        btnWrap.append(confirmBtn, closeBtn);
+        footer.append(sumSpan, btnWrap);
+    } else {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn btn-secondary';
+        closeBtn.style.marginLeft = 'auto';
+        closeBtn.textContent = 'ปิด';
+        closeBtn.onclick = () => closeModal('purchaseDetailModal');
+        footer.appendChild(closeBtn);
+    }
+
+    openModal('purchaseDetailModal');
+}
+</script>
 {% endblock %}

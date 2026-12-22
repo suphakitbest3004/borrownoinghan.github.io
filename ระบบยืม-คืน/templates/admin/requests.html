@@ -8,7 +8,7 @@
         <h1 class="page-title">
             <span>📋</span> จัดการคำขอยืมและอนุมัติ (Approval Center)
         </h1>
-        <p class="page-subtitle">ตรวจสอบคำขอยืมจากนักศึกษาและบุคลากร พิจารณาอนุมัติหรือปฏิเสธ พร้อมระบบแจ้งเตือนอัตโนมัติ</p>
+        <p class="page-subtitle">คลิกที่รายการคำขอเพื่อตรวจสอบรายละเอียดอุปกรณ์ทั้งหมด และเลือกอนุมัติหรือไม่อนุมัติ</p>
     </div>
     <div style="display: flex; gap: 0.5rem;">
         <a href="{{ url_for('notification_logs') }}" class="btn btn-secondary btn-sm" title="ดูประวัติการส่งแจ้งเตือน LINE/Email">
@@ -36,8 +36,12 @@
     </a>
 </div>
 
-<!-- Requests Table Card -->
+<!-- Step 1: Compact 5-Column Requests Table (Click Row to View Details & Approve/Reject) -->
 <div class="card">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+        <h3 class="card-title"><span>📥</span> รายการคำขอยืม ({{ requests_list|length }} คำขอ)</h3>
+        <span style="font-size: 0.78rem; color: var(--text-muted);">👆 คลิกที่แถวรายการเพื่อดูรายละเอียดและอนุมัติ</span>
+    </div>
     <div class="card-body" style="padding: 0;">
         {% if requests_list %}
             <div class="table-responsive">
@@ -45,99 +49,34 @@
                     <thead>
                         <tr>
                             <th>รหัสคำขอ</th>
-                            <th>ข้อมูลผู้ยื่นคำขอ</th>
-                            <th>รายการอุปกรณ์ที่ขอ</th>
+                            <th>ผู้ยื่นคำขอ</th>
                             <th>จำนวน</th>
                             <th>วันที่ยื่น</th>
-                            <th>กำหนดส่งคืน</th>
                             <th>สถานะ</th>
-                            <th style="text-align: right;">การจัดการ</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for req in requests_list %}
-                            <tr>
-                                <td style="font-family: monospace; font-weight: 600;">
-                                    #REQ-{{ req.request_id }}
-                                </td>
+                            {% set item_count = req.items|length if req.items else 1 %}
+                            {% set total_qty = req.items|sum(attribute='quantity') if req.items else req.quantity %}
+                            <tr onclick="openRequestDetailModal({{ req.request_id }})"
+                                style="cursor: pointer;"
+                                title="คลิกเพื่อดูรายละเอียดคำขอ #REQ-{{ req.request_id }} ({{ item_count }} รายการ)">
+                                <td style="font-family: monospace; font-weight: 700; color: var(--accent-blue);">#REQ-{{ req.request_id }}</td>
+                                <td style="font-weight: 600;">{{ req.user.full_name }}</td>
+                                <td><strong>{{ item_count }}</strong> รายการ ({{ total_qty }} ชิ้น)</td>
+                                <td>{{ req.request_date.strftime('%d/%m/%Y') }}</td>
                                 <td>
-                                    <div style="font-weight: 600;">{{ req.user.full_name }}</div>
-                                    <div style="font-size: 0.75rem; color: var(--text-muted);">
-                                        {{ req.user.student_or_citizen_id }} ({{ req.user.role_display }})
-                                    </div>
-                                    <div style="font-size: 0.72rem; color: var(--text-subtle);">
-                                        📞 {{ req.user.phone_number or 'ไม่มีเบอร์' }} 
-                                        {% if req.user.line_user_id %}
-                                            | <span style="color: var(--success);">LINE ID</span>
-                                        {% endif %}
-                                    </div>
-                                </td>
-                                <td>
-                                    <div style="display: flex; align-items: center; gap: 0.6rem;">
-                                        {% if req.equipment.image_path %}
-                                            <img src="{{ url_for('static', filename=req.equipment.image_path) }}" alt="" style="width: 38px; height: 38px; border-radius: var(--radius-sm); object-fit: cover; border: 1px solid var(--border);">
-                                        {% else %}
-                                            <div style="width: 38px; height: 38px; background: var(--bg-subtle); display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm);">📦</div>
-                                        {% endif %}
-                                        <div>
-                                            <div style="font-weight: 600;">{{ req.equipment.name }}</div>
-                                            <div style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">
-                                                {{ req.equipment.equipment_code }} | พร้อมให้ยืม: {{ req.equipment.available_quantity }}
-                                            </div>
-                                            {% if req.purpose %}
-                                                <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.2rem; font-style: italic;">
-                                                    "{{ req.purpose }}"
-                                                </div>
-                                            {% endif %}
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    <strong>{{ req.quantity }}</strong> ชิ้น
-                                </td>
-                                <td>
-                                    <div style="font-size: 0.85rem;">{{ req.request_date.strftime('%d/%m/%Y') }}</div>
-                                    <div style="font-size: 0.72rem; color: var(--text-muted);">{{ req.request_date.strftime('%H:%M น.') }}</div>
-                                </td>
-                                <td>
-                                    <div style="font-size: 0.85rem; font-weight: 600;">{{ req.expected_return_date.strftime('%d/%m/%Y') }}</div>
-                                </td>
-                                <td>
-                                    <span class="badge {{ req.status_badge_class }}">
-                                        {{ req.status_display }}
-                                    </span>
-                                </td>
-                                <td style="text-align: right; white-space: nowrap;">
-                                     {% if req.status == 'pending' %}
-                                        <!-- One Click Approval Button -->
-                                        <form action="{{ url_for('approve_request', request_id=req.request_id) }}" method="POST" style="display: inline-block;">
-                                            <button type="submit" class="btn btn-success btn-sm" onclick="return confirm('ยืนยันการอนุมัติคำขอยืมรายการนี้? ระบบจะส่งข้อความแจ้งเตือนอัตโนมัติไปยังผู้ยืม')">
-                                                <span>✓</span> อนุมัติ
-                                            </button>
-                                        </form>
-
-                                        <!-- Reject Button -->
-                                        <button type="button" class="btn btn-danger btn-sm" onclick="prepareRejectModal('{{ req.request_id }}', '{{ req.user.full_name }}', '{{ req.equipment.name }}')">
-                                            <span>✕</span> ปฏิเสธ
-                                        </button>
-                                    {% elif req.status == 'approved' %}
-                                        <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem;">
-                                            <span style="font-size: 0.8rem; color: var(--success); font-weight: 500;">
-                                                ✓ อนุมัติแล้ว (โดย {{ req.approver.first_name if req.approver else 'เจ้าหน้าที่' }})
-                                            </span>
-                                            {% if req.borrowing %}
-                                            <a href="{{ url_for('borrow_permit', borrow_id=req.borrowing.borrow_id) }}" target="_blank" class="btn btn-secondary btn-sm" style="font-size: 0.72rem; padding: 0.2rem 0.6rem;">
-                                                🖨️ พิมพ์ใบอนุญาตยืม
-                                            </a>
-                                            {% endif %}
-                                        </div>
-                                    {% elif req.status == 'rejected' %}
-                                        <div style="font-size: 0.8rem; color: var(--danger); text-align: right;">
-                                            <div>ไม่อนุมัติ</div>
-                                            <div style="font-size: 0.72rem; color: var(--text-muted);">{{ req.rejection_reason or '-' }}</div>
-                                        </div>
+                                    {% set st_approved = req.items|selectattr('status', 'equalto', 'approved')|list|length if req.items else 0 %}
+                                    {% set st_rejected = req.items|selectattr('status', 'equalto', 'rejected')|list|length if req.items else 0 %}
+                                    {% set st_pending = req.items|selectattr('status', 'equalto', 'pending')|list|length if req.items else 0 %}
+                                    {% if st_approved > 0 and st_rejected > 0 and st_pending == 0 %}
+                                        <span class="badge badge-info">อนุมัติบางส่วน ({{ st_approved }}/{{ st_approved + st_rejected }})</span>
+                                    {% elif st_pending > 0 and (st_approved > 0 or st_rejected > 0) %}
+                                        <span class="badge badge-warning">รอพิจารณาบางส่วน (เหลือ {{ st_pending }})</span>
+                                    {% else %}
+                                        <span class="badge {{ req.status_badge_class }}">{{ req.status_display }}</span>
                                     {% endif %}
-
                                 </td>
                             </tr>
                         {% endfor %}
@@ -153,31 +92,510 @@
     </div>
 </div>
 
-<!-- Rejection Reason Modal -->
-<div class="modal-backdrop" id="rejectModal">
+<!-- Step 2: Full-Screen Request Detail & Approval Modal -->
+<div class="modal-backdrop" id="requestDetailModal">
     <div class="modal-box">
         <div class="modal-header">
-            <h2 class="modal-title">❌ ระบุเหตุผลการไม่อนุมัติคำขอยืม</h2>
-            <button type="button" class="modal-close" onclick="closeModal('rejectModal')">✕</button>
+            <h2 class="modal-title">📋 รายละเอียดคำขอยืม <span id="reqDetailCode" style="font-family: monospace; color: var(--accent-blue);"></span></h2>
+            <button type="button" class="modal-close" onclick="closeModal('requestDetailModal')" aria-label="ปิด">✕</button>
         </div>
-        <form id="rejectForm" method="POST">
-            <div class="modal-body">
-                <div style="background: var(--bg-subtle); padding: 0.85rem; border-radius: var(--radius-md); margin-bottom: 1rem; font-size: 0.85rem;">
-                    <div><strong>ผู้ยื่นคำขอ:</strong> <span id="rejectApplicantName"></span></div>
-                    <div><strong>อุปกรณ์:</strong> <span id="rejectEquipmentName"></span></div>
-                </div>
+        <div class="modal-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.15rem; margin-bottom: 1.25rem; font-size: 0.9rem;">
+                <div><strong>ผู้ยื่นคำขอ:</strong> <span id="reqDetailName"></span></div>
+                <div><strong>รหัสประจำตัว:</strong> <span id="reqDetailIdCode"></span></div>
+                <div><strong>ประเภทผู้ใช้:</strong> <span id="reqDetailRole"></span></div>
+                <div><strong>สาขา / แผนกวิชา:</strong> <span id="reqDetailDept"></span></div>
+                <div><strong>โทรศัพท์:</strong> <span id="reqDetailPhone"></span></div>
+                <div><strong>LINE ID:</strong> <span id="reqDetailLine"></span></div>
+                <div><strong>วันที่-เวลายื่น:</strong> <span id="reqDetailRequestDate"></span></div>
+                <div><strong>กำหนดส่งคืน:</strong> <span id="reqDetailReturnDate"></span></div>
+                <div><strong>สถานะ:</strong> <span id="reqDetailStatusBadge"></span></div>
+            </div>
 
-                <div class="form-group">
-                    <label class="form-label">เหตุผลที่ไม่อนุมัติ <span style="color: var(--danger);">*</span></label>
-                    <textarea name="rejection_reason" id="rejectReasonInput" class="form-control" rows="3" placeholder="เช่น อุปกรณ์มีภารกิจใช้งานในวันดังกล่าว, อยู่ระหว่างตรวจเช็คสภาพ หรือขอให้ติดต่อห้องพัสดุโดยตรง" required></textarea>
-                    <div class="form-text">ข้อความนี้จะถูกส่งแจ้งเตือนไปยังผู้ยื่นคำขอทาง LINE และ Email</div>
+            <div class="card" style="margin-bottom: 1.25rem;">
+                <div class="card-header"><h3 class="card-title">📝 วัตถุประสงค์ในการขอยืม</h3></div>
+                <div class="card-body" id="reqDetailPurpose" style="font-size: 0.92rem; color: var(--text-body);"></div>
+            </div>
+
+            <div class="card" style="margin-bottom: 1.25rem;">
+                <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                    <h3 class="card-title">🛠️ รายการอุปกรณ์ที่ขอ (<span id="reqDetailCountSummary"></span>)</h3>
+                    <div id="reqQuickSelectBar" style="display: none; gap: 0.45rem; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-success btn-sm" onclick="setAllPendingDecisions('approved')">✓ อนุมัติทั้งหมด</button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="setAllPendingDecisions('rejected')">✕ ไม่อนุมัติทั้งหมด</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="setAllPendingDecisions('')">↺ ล้างการเลือก</button>
+                    </div>
+                </div>
+                <div class="card-body" style="padding: 0;">
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>รหัสอุปกรณ์</th>
+                                    <th>ชื่อวัสดุ / ครุภัณฑ์</th>
+                                    <th>จำนวนที่ขอ</th>
+                                    <th>พร้อมให้ยืมในคลัง</th>
+                                    <th style="min-width: 240px;">การพิจารณาแต่ละชิ้น / รายการ</th>
+                                </tr>
+                            </thead>
+                            <tbody id="reqDetailItemsBody"></tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="closeModal('rejectModal')">ยกเลิก</button>
-                <button type="submit" class="btn btn-danger">ยืนยันการปฏิเสธคำขอ</button>
+
+            <!-- Inline Reject Reason Box (shown when any item is set to rejected) -->
+            <div id="reqDetailRejectCard" class="card" style="display: none; border-color: var(--danger-border);">
+                <div class="card-header"><h3 class="card-title" style="color: var(--danger);">❌ เหตุผลกลางกรณีไม่อนุมัติ (ใช้กับรายการที่ไม่ได้ระบุเหตุผลแยก)</h3></div>
+                <div class="card-body">
+                    <textarea id="reqInlineRejectReason" class="form-control" rows="2" placeholder="เช่น อุปกรณ์มีภารกิจใช้งานในวันดังกล่าว, อยู่ระหว่างตรวจเช็คสภาพ หรือขอให้ติดต่อห้องพัสดุโดยตรง"></textarea>
+                    <div class="form-text">สามารถระบุเหตุผลรวมตรงนี้ หรือกรอกเหตุผลเฉพาะแต่ละรายการในตารางด้านบนได้</div>
+                </div>
             </div>
-        </form>
+
+            <div id="reqDetailOutcomeBox" class="card" style="display: none;">
+                <div class="card-header"><h3 class="card-title">📌 ผลการพิจารณาและเอกสารใบยืม</h3></div>
+                <div class="card-body" id="reqDetailOutcomeBody"></div>
+            </div>
+        </div>
+        <div class="modal-footer" id="reqDetailFooter" style="justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-secondary" onclick="closeModal('requestDetailModal')">ปิด</button>
+        </div>
     </div>
 </div>
+
+<script id="requestsDetailJson" type="application/json">
+{
+{% for req in requests_list %}
+    "{{ req.request_id }}": {
+        "request_id": {{ req.request_id }},
+        "user_name": {{ req.user.full_name|tojson }},
+        "id_code": {{ req.user.student_or_citizen_id|tojson }},
+        "role_display": {{ req.user.role_display|tojson }},
+        "department": {{ (req.user.department or '-')|tojson }},
+        "phone": {{ (req.user.phone_number or 'ไม่มีเบอร์')|tojson }},
+        "line_id": {{ (req.user.line_user_id or '-')|tojson }},
+        "request_date": {{ req.request_date.strftime('%d/%m/%Y %H:%M น.')|tojson }},
+        "return_date": {{ req.expected_return_date.strftime('%d/%m/%Y')|tojson }},
+        "purpose": {{ (req.purpose or 'ไม่ได้ระบุ')|tojson }},
+        "status": {{ req.status|tojson }},
+        "status_display": {{ req.status_display|tojson }},
+        "status_badge_class": {{ req.status_badge_class|tojson }},
+        "approver": {{ (req.approver.full_name if req.approver else 'เจ้าหน้าที่')|tojson }},
+        "rejection_reason": {{ (req.rejection_reason or '-')|tojson }},
+        "decide_url": {{ url_for('decide_request', request_id=req.request_id)|tojson }},
+        "permit_all_url": {{ (url_for('request_borrow_permit', request_id=req.request_id) if req.status != 'rejected' else '')|tojson }},
+        "items": [
+            {% if req.items %}
+                {% for line in req.items %}
+                {
+                    "item_id": {{ line.item_id|tojson }},
+                    "code": {{ line.equipment.equipment_code|tojson }},
+                    "name": {{ line.equipment.name|tojson }},
+                    "quantity": {{ line.quantity }},
+                    "approved_quantity": {{ (line.approved_quantity if line.approved_quantity is defined else none)|tojson }},
+                    "available": {{ line.equipment.available_quantity }},
+                    "status": {{ (line.status if line.status is defined else req.status)|tojson }},
+                    "status_display": {{ (line.status_display if line.status_display is defined else req.status_display)|tojson }},
+                    "status_badge_class": {{ (line.status_badge_class if line.status_badge_class is defined else req.status_badge_class)|tojson }},
+                    "rejection_reason": {{ ((line.rejection_reason if line.rejection_reason is defined else '') or '')|tojson }}
+                }{% if not loop.last %},{% endif %}
+                {% endfor %}
+            {% elif req.equipment %}
+                {
+                    "item_id": null,
+                    "code": {{ req.equipment.equipment_code|tojson }},
+                    "name": {{ req.equipment.name|tojson }},
+                    "quantity": {{ req.quantity }},
+                    "approved_quantity": {{ (req.quantity if req.status == 'approved' else (0 if req.status == 'rejected' else none))|tojson }},
+                    "available": {{ req.equipment.available_quantity }},
+                    "status": {{ req.status|tojson }},
+                    "status_display": {{ req.status_display|tojson }},
+                    "status_badge_class": {{ req.status_badge_class|tojson }},
+                    "rejection_reason": {{ (req.rejection_reason or '')|tojson }}
+                }
+            {% endif %}
+        ],
+        "permits": [
+            {% for b in req.borrowings %}
+            {
+                "name": {{ b.equipment.name|tojson }},
+                "url": {{ url_for('borrow_permit', borrow_id=b.borrow_id)|tojson }}
+            }{% if not loop.last %},{% endif %}
+            {% endfor %}
+        ]
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+}
+</script>
+
+<script>
+const REQUESTS_DETAIL_MAP = JSON.parse(document.getElementById('requestsDetailJson').textContent || '{}');
+let CURRENT_REQ = null;
+let ITEM_DECISIONS = {};
+
+function getRowControls(itemId) {
+    return document.querySelector(`tr[data-item-id="${itemId}"]`);
+}
+
+function updateDecisionSummary() {
+    if (!CURRENT_REQ) return;
+    const pendingItems = CURRENT_REQ.items.filter(it => it.status === 'pending' && it.item_id);
+    let appCount = 0;
+    let rejCount = 0;
+    let waitCount = 0;
+    pendingItems.forEach(it => {
+        const st = ITEM_DECISIONS[it.item_id]?.decision || '';
+        if (st === 'approved') appCount++;
+        else if (st === 'rejected') rejCount++;
+        else waitCount++;
+    });
+
+    const rejectCard = document.getElementById('reqDetailRejectCard');
+    if (rejectCard) {
+        rejectCard.style.display = rejCount > 0 ? 'block' : 'none';
+    }
+
+    const summaryEl = document.getElementById('reqDecisionSummary');
+    if (summaryEl) {
+        const parts = [];
+        if (appCount > 0) parts.push(`✅ อนุมัติ ${appCount} รายการ`);
+        if (rejCount > 0) parts.push(`❌ ไม่อนุมัติ ${rejCount} รายการ`);
+        if (waitCount > 0) parts.push(`⏳ ยังไม่เลือก ${waitCount} รายการ`);
+        summaryEl.textContent = parts.join('  •  ') || 'เลือกรายการที่ต้องการอนุมัติหรือไม่อนุมัติ';
+    }
+
+    const confirmBtn = document.getElementById('reqConfirmDecisionsBtn');
+    if (confirmBtn) {
+        confirmBtn.disabled = (appCount + rejCount === 0);
+    }
+}
+
+function setItemDecision(itemId, decision, available, forceMode = false) {
+    if (decision === 'approved' && available < 1) {
+        alert('อุปกรณ์รายการนี้ไม่พร้อมให้ยืม (สต็อกคงเหลือ 0 ชิ้น)');
+        return;
+    }
+    const current = ITEM_DECISIONS[itemId]?.decision || '';
+    const nextDecision = forceMode ? decision : ((current === decision) ? '' : decision);
+    if (!ITEM_DECISIONS[itemId]) {
+        ITEM_DECISIONS[itemId] = { decision: '', approved_quantity: 1, reason: '' };
+    }
+    ITEM_DECISIONS[itemId].decision = nextDecision;
+
+    const tr = getRowControls(itemId);
+    if (tr) {
+        const btnApp = tr.querySelector('.btn-decide-approve');
+        const btnRej = tr.querySelector('.btn-decide-reject');
+        const qtyWrap = tr.querySelector('.qty-approve-wrap');
+        const reasonInput = tr.querySelector('.item-reject-reason');
+
+        if (btnApp) {
+            btnApp.className = nextDecision === 'approved'
+                ? 'btn btn-success btn-sm btn-decide-approve'
+                : 'btn btn-secondary btn-sm btn-decide-approve';
+        }
+        if (btnRej) {
+            btnRej.className = nextDecision === 'rejected'
+                ? 'btn btn-danger btn-sm btn-decide-reject'
+                : 'btn btn-secondary btn-sm btn-decide-reject';
+        }
+        if (qtyWrap) {
+            qtyWrap.style.display = nextDecision === 'approved' ? 'inline-flex' : 'none';
+        }
+        if (reasonInput) {
+            reasonInput.style.display = nextDecision === 'rejected' ? 'block' : 'none';
+        }
+        tr.style.background = nextDecision === 'approved'
+            ? 'rgba(16, 185, 129, 0.08)'
+            : (nextDecision === 'rejected' ? 'rgba(239, 68, 68, 0.08)' : '');
+    }
+    updateDecisionSummary();
+}
+
+function setAllPendingDecisions(decision) {
+    if (!CURRENT_REQ) return;
+    CURRENT_REQ.items.forEach(it => {
+        if (it.status !== 'pending' || !it.item_id) return;
+        if (decision === 'approved' && it.available < 1) {
+            setItemDecision(it.item_id, '', it.available, true);
+        } else {
+            setItemDecision(it.item_id, decision, it.available, true);
+        }
+    });
+    updateDecisionSummary();
+}
+
+function submitItemDecisions(req) {
+    const payload = [];
+    let appCount = 0;
+    let rejCount = 0;
+
+    req.items.forEach(it => {
+        if (it.status !== 'pending' || !it.item_id) return;
+        const state = ITEM_DECISIONS[it.item_id];
+        if (!state || !state.decision) return;
+        const tr = getRowControls(it.item_id);
+        const qtyInput = tr ? tr.querySelector('.qty-approve-input') : null;
+        const reasonInput = tr ? tr.querySelector('.item-reject-reason') : null;
+        const approvedQty = qtyInput ? parseInt(qtyInput.value || it.quantity, 10) : it.quantity;
+        const reasonText = reasonInput ? reasonInput.value.trim() : '';
+
+        if (state.decision === 'approved') appCount++;
+        if (state.decision === 'rejected') rejCount++;
+
+        payload.push({
+            item_id: it.item_id,
+            decision: state.decision,
+            approved_quantity: approvedQty,
+            reason: reasonText
+        });
+    });
+
+    if (payload.length === 0) {
+        alert('กรุณาเลือกอนุมัติหรือไม่อนุมัติอย่างน้อย 1 รายการก่อนบันทึก');
+        return;
+    }
+
+    const msg = `ยืนยันผลการพิจารณาคำขอ #REQ-${req.request_id}?\n• อนุมัติ: ${appCount} รายการ\n• ไม่อนุมัติ: ${rejCount} รายการ`;
+    if (!confirm(msg)) {
+        return;
+    }
+
+    const defaultReason = (document.getElementById('reqInlineRejectReason')?.value || '').trim();
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = req.decide_url;
+
+    const decInput = document.createElement('input');
+    decInput.type = 'hidden';
+    decInput.name = 'decisions_json';
+    decInput.value = JSON.stringify(payload);
+    form.appendChild(decInput);
+
+    const defInput = document.createElement('input');
+    defInput.type = 'hidden';
+    defInput.name = 'default_rejection_reason';
+    defInput.value = defaultReason;
+    form.appendChild(defInput);
+
+    document.body.appendChild(form);
+    form.submit();
+}
+
+function openRequestDetailModal(requestId) {
+    const req = REQUESTS_DETAIL_MAP[String(requestId)];
+    if (!req) return;
+
+    CURRENT_REQ = req;
+    ITEM_DECISIONS = {};
+
+    const totalQty = req.items.reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+    document.getElementById('reqDetailCode').textContent = `#REQ-${req.request_id}`;
+    document.getElementById('reqDetailName').textContent = req.user_name;
+    document.getElementById('reqDetailIdCode').textContent = req.id_code;
+    document.getElementById('reqDetailRole').textContent = req.role_display;
+    document.getElementById('reqDetailDept').textContent = req.department;
+    document.getElementById('reqDetailPhone').textContent = req.phone;
+    document.getElementById('reqDetailLine').textContent = req.line_id;
+    document.getElementById('reqDetailRequestDate').textContent = req.request_date;
+    document.getElementById('reqDetailReturnDate').textContent = req.return_date;
+    document.getElementById('reqDetailPurpose').textContent = req.purpose;
+    document.getElementById('reqDetailCountSummary').textContent = `${req.items.length} รายการ • รวม ${totalQty} ชิ้น`;
+    document.getElementById('reqDetailStatusBadge').innerHTML = `<span class="badge ${req.status_badge_class}">${req.status_display}</span>`;
+
+    const hasPendingItems = req.items.some(it => it.status === 'pending' && it.item_id);
+    const quickBar = document.getElementById('reqQuickSelectBar');
+    if (quickBar) {
+        quickBar.style.display = hasPendingItems ? 'flex' : 'none';
+    }
+
+    const itemsBody = document.getElementById('reqDetailItemsBody');
+    itemsBody.replaceChildren();
+    req.items.forEach(item => {
+        const tr = document.createElement('tr');
+        if (item.item_id) tr.dataset.itemId = String(item.item_id);
+
+        const tdCode = document.createElement('td');
+        tdCode.style.fontFamily = 'monospace';
+        tdCode.textContent = item.code;
+
+        const tdName = document.createElement('td');
+        tdName.style.fontWeight = '600';
+        tdName.textContent = item.name;
+
+        const tdQty = document.createElement('td');
+        const qtySpan = document.createElement('span');
+        qtySpan.textContent = `${item.quantity} ชิ้น`;
+        tdQty.appendChild(qtySpan);
+
+        if (item.status === 'pending' && item.item_id && item.quantity > 1) {
+            const maxAllow = Math.max(1, Math.min(item.quantity, item.available || item.quantity));
+            const qtyWrap = document.createElement('div');
+            qtyWrap.className = 'qty-approve-wrap';
+            qtyWrap.style.cssText = 'display: none; align-items: center; gap: 0.35rem; margin-left: 0.6rem; font-size: 0.82rem; color: var(--success);';
+            const lbl = document.createElement('span');
+            lbl.textContent = 'ให้ยืม:';
+            const num = document.createElement('input');
+            num.type = 'number';
+            num.className = 'form-control qty-approve-input';
+            num.min = '1';
+            num.max = String(maxAllow);
+            num.value = String(maxAllow);
+            num.style.cssText = 'width: 64px; padding: 0.18rem 0.4rem; height: auto;';
+            qtyWrap.append(lbl, num);
+            tdQty.appendChild(qtyWrap);
+        } else if (item.status === 'approved' && item.approved_quantity && item.approved_quantity < item.quantity) {
+            const note = document.createElement('span');
+            note.style.cssText = 'margin-left: 0.45rem; font-size: 0.8rem; color: var(--success);';
+            note.textContent = `(อนุมัติ ${item.approved_quantity} ชิ้น)`;
+            tdQty.appendChild(note);
+        }
+
+        const tdAvail = document.createElement('td');
+        tdAvail.textContent = `${item.available} ชิ้น`;
+
+        const tdDecide = document.createElement('td');
+        if (item.status === 'pending' && item.item_id) {
+            ITEM_DECISIONS[item.item_id] = { decision: '', approved_quantity: item.quantity, reason: '' };
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;';
+
+            const btnApp = document.createElement('button');
+            btnApp.type = 'button';
+            btnApp.className = 'btn btn-secondary btn-sm btn-decide-approve';
+            btnApp.textContent = '✓ อนุมัติ';
+            if (item.available < 1) {
+                btnApp.title = 'สต็อกหมด';
+                btnApp.style.opacity = '0.5';
+            }
+            btnApp.onclick = () => setItemDecision(item.item_id, 'approved', item.available);
+
+            const btnRej = document.createElement('button');
+            btnRej.type = 'button';
+            btnRej.className = 'btn btn-secondary btn-sm btn-decide-reject';
+            btnRej.textContent = '✕ ไม่อนุมัติ';
+            btnRej.onclick = () => setItemDecision(item.item_id, 'rejected', item.available);
+
+            const reasonInput = document.createElement('input');
+            reasonInput.type = 'text';
+            reasonInput.className = 'form-control item-reject-reason';
+            reasonInput.placeholder = 'เหตุผลที่ไม่อนุมัติ (ไม่บังคับ)';
+            reasonInput.style.cssText = 'display: none; min-width: 190px; max-width: 260px; padding: 0.25rem 0.55rem; font-size: 0.82rem; height: auto;';
+
+            wrap.append(btnApp, btnRej, reasonInput);
+            tdDecide.appendChild(wrap);
+        } else {
+            const badge = document.createElement('span');
+            badge.className = `badge ${item.status_badge_class}`;
+            badge.textContent = item.status === 'approved' ? '✓ อนุมัติแล้ว' : (item.status === 'rejected' ? '✕ ไม่อนุมัติ' : item.status_display);
+            tdDecide.appendChild(badge);
+            if (item.status === 'rejected' && item.rejection_reason) {
+                const rNote = document.createElement('span');
+                rNote.style.cssText = 'margin-left: 0.5rem; font-size: 0.82rem; color: var(--danger);';
+                rNote.textContent = `(${item.rejection_reason})`;
+                tdDecide.appendChild(rNote);
+            }
+        }
+
+        tr.append(tdCode, tdName, tdQty, tdAvail, tdDecide);
+        itemsBody.appendChild(tr);
+    });
+
+    const rejectCard = document.getElementById('reqDetailRejectCard');
+    const rejectInput = document.getElementById('reqInlineRejectReason');
+    if (rejectCard) rejectCard.style.display = 'none';
+    if (rejectInput) rejectInput.value = '';
+
+    const outcomeBox = document.getElementById('reqDetailOutcomeBox');
+    const outcomeBody = document.getElementById('reqDetailOutcomeBody');
+    outcomeBody.replaceChildren();
+    if (req.permits.length > 0 || req.status !== 'pending') {
+        outcomeBox.style.display = 'block';
+        if (req.status === 'approved') {
+            const p = document.createElement('p');
+            p.style.color = 'var(--success)';
+            p.style.fontWeight = '600';
+            p.textContent = `✓ พิจารณาแล้ว โดย ${req.approver}`;
+            outcomeBody.appendChild(p);
+        } else if (req.status === 'rejected') {
+            const p = document.createElement('p');
+            p.style.color = 'var(--danger)';
+            p.textContent = `✕ เหตุผลที่ไม่อนุมัติ: ${req.rejection_reason}`;
+            outcomeBody.appendChild(p);
+        }
+        if (req.permits.length || req.permit_all_url) {
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem;';
+            if (req.permit_all_url) {
+                const allBtn = document.createElement('a');
+                allBtn.href = req.permit_all_url;
+                allBtn.target = '_blank';
+                allBtn.className = 'btn btn-primary btn-sm';
+                allBtn.textContent = '🖨️ ดู / พิมพ์ใบยืมรวมทุกรายการ';
+                wrap.appendChild(allBtn);
+            }
+            req.permits.forEach(pm => {
+                const a = document.createElement('a');
+                a.href = pm.url;
+                a.target = '_blank';
+                a.className = 'btn btn-secondary btn-sm';
+                a.textContent = `🖨️ ใบอนุญาต (${pm.name})`;
+                wrap.appendChild(a);
+            });
+            outcomeBody.appendChild(wrap);
+        }
+    } else {
+        outcomeBox.style.display = 'none';
+    }
+
+    const footer = document.getElementById('reqDetailFooter');
+    footer.replaceChildren();
+    if (hasPendingItems) {
+        const summarySpan = document.createElement('span');
+        summarySpan.id = 'reqDecisionSummary';
+        summarySpan.style.cssText = 'font-size: 0.88rem; color: var(--text-muted); font-weight: 600;';
+        summarySpan.textContent = 'เลือกรายการที่ต้องการอนุมัติหรือไม่อนุมัติ';
+
+        const btnWrap = document.createElement('div');
+        btnWrap.style.cssText = 'display: flex; gap: 0.6rem; align-items: center; margin-left: auto;';
+
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.id = 'reqConfirmDecisionsBtn';
+        confirmBtn.className = 'btn btn-primary';
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = '💾 ยืนยันผลการพิจารณา';
+        confirmBtn.onclick = () => submitItemDecisions(req);
+
+        if (req.permit_all_url) {
+            const printReqBtn = document.createElement('a');
+            printReqBtn.href = req.permit_all_url;
+            printReqBtn.target = '_blank';
+            printReqBtn.className = 'btn btn-secondary';
+            printReqBtn.textContent = '🖨️ ดู / พิมพ์ใบยืม';
+            btnWrap.appendChild(printReqBtn);
+        }
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn btn-secondary';
+        closeBtn.textContent = 'ปิด';
+        closeBtn.onclick = () => closeModal('requestDetailModal');
+
+        btnWrap.append(confirmBtn, closeBtn);
+        footer.append(summarySpan, btnWrap);
+    } else {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn btn-secondary';
+        closeBtn.style.marginLeft = 'auto';
+        closeBtn.textContent = 'ปิด';
+        closeBtn.onclick = () => closeModal('requestDetailModal');
+        footer.appendChild(closeBtn);
+    }
+
+    openModal('requestDetailModal');
+}
+</script>
 {% endblock %}

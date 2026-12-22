@@ -6,13 +6,14 @@
 {% block content %}
 <div class="auth-container w-100">
     <div style="margin-bottom: 16px;">
-        <a href="{{ url_for('index') }}" style="display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); text-decoration: none; font-size: 15px; font-weight: 500;">
+        <a href="{{ url_for('index') }}" class="auth-back-pill">
             ← กลับหน้าแรก
         </a>
     </div>
     <div class="card w-100">
         <div class="card-body auth-card-body">
             <div style="text-align: center; margin-bottom: 24px;">
+                <img src="{{ url_for('static', filename='images/college_logo.jpg') }}" alt="ตราวิทยาลัยการอาชีพหนองหาน" class="auth-college-logo">
                 <h1 style="font-size: 1.5rem; font-weight: 700; color: var(--text-main); margin-bottom: 6px;">สมัครสมาชิกผู้ใช้งาน</h1>
                 <p style="font-size: 15px; color: var(--text-muted); margin-bottom: 0;">ลงทะเบียนเพื่อเข้าใช้งานระบบยืม-คืนวัสดุและครุภัณฑ์</p>
             </div>

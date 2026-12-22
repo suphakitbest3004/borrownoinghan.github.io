@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}ประวัติการทำรายการ{% endblock %}
+{% block content %}
+<div class="page-header">
+    <div>
+        <h1 class="page-title"><span>🧾</span> ประวัติการทำรายการ</h1>
+        <p class="page-subtitle">ตรวจสอบการอนุมัติยืม รับคืน ชำระค่าปรับ และรับเข้าคลัง (แสดงล่าสุดไม่เกิน 300 รายการ)</p>
+    </div>
+</div>
+<div class="card">
+    <div class="card-body">
+        <form method="get" class="d-flex flex-wrap gap-2">
+            <select name="action" class="form-control" style="max-width:320px; min-height:44px;">
+                <option value="">ทุกกิจกรรม</option>
+                {% for action in actions %}<option value="{{ action }}" {% if action_filter == action %}selected{% endif %}>{{ action }}</option>{% endfor %}
+            </select>
+            <button class="btn btn-primary" type="submit">กรองรายการ</button>
+        </form>
+    </div>
+    <div class="card-body" style="padding-top:0;">
+        {% if logs %}
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>เวลา</th><th>ผู้ทำรายการ</th><th>กิจกรรม</th><th>ประเภทข้อมูล</th><th>รหัสรายการ</th><th>รายละเอียด</th></tr></thead>
+                <tbody>
+                {% for log in logs %}
+                    <tr>
+                        <td>{{ log.created_at.strftime('%d/%m/%Y %H:%M:%S') }}</td>
+                        <td>{{ log.actor.full_name if log.actor else 'ระบบ' }}</td>
+                        <td><span class="badge badge-info">{{ log.action }}</span></td>
+                        <td>{{ log.entity_type }}</td>
+                        <td>{{ log.entity_id or '—' }}</td>
+                        <td><span class="cell-truncate" title="{{ log.details or '' }}">{{ log.details or '—' }}</span></td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}<div class="empty-state">ยังไม่มีประวัติการทำรายการ</div>{% endif %}
+    </div>
+</div>
+{% endblock %}

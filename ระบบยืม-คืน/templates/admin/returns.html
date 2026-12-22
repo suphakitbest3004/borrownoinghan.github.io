@@ -17,81 +17,69 @@
     </div>
 </div>
 
-<!-- Search Active Borrows -->
+<!-- Search & Date Filter -->
 <div class="card" style="margin-bottom: 1.5rem;">
     <div class="card-body" style="padding: 1rem 1.25rem;">
-        <form method="GET" action="{{ url_for('admin_returns') }}" style="display: flex; gap: 1rem;">
-            <input type="text" name="q" value="{{ search_q }}" class="form-control" placeholder="ค้นหาชื่อผู้ยืม รหัสนักศึกษา หรือรหัสอุปกรณ์เพื่อรับคืน...">
-            <button type="submit" class="btn btn-primary btn-sm" style="white-space: nowrap;">ค้นหารายการยืม</button>
-            {% if search_q %}
-                <a href="{{ url_for('admin_returns') }}" class="btn btn-secondary btn-sm">ล้าง</a>
+        <form method="GET" action="{{ url_for('admin_returns') }}" style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
+            <div style="flex: 2; min-width: 220px;">
+                <input type="text" name="q" value="{{ search_q }}" class="form-control" placeholder="ค้นหาชื่อผู้ยืม รหัสนักศึกษา หรือรหัสอุปกรณ์...">
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.4rem;">
+                <label for="retStartDate" style="font-size: 0.82rem; color: var(--text-muted); white-space: nowrap;">ตั้งแต่วันที่</label>
+                <input type="date" id="retStartDate" name="start_date" value="{{ start_date }}" class="form-control" style="width: auto;" onchange="this.form.submit()">
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.4rem;">
+                <label for="retEndDate" style="font-size: 0.82rem; color: var(--text-muted); white-space: nowrap;">ถึงวันที่</label>
+                <input type="date" id="retEndDate" name="end_date" value="{{ end_date }}" class="form-control" style="width: auto;" onchange="this.form.submit()">
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm" style="white-space: nowrap;">🔍 ค้นหา</button>
+            {% if search_q or start_date or end_date %}
+                <a href="{{ url_for('admin_returns') }}" class="btn btn-secondary btn-sm">ล้างตัวกรอง</a>
             {% endif %}
         </form>
     </div>
 </div>
 
-<!-- Active Borrowings Awaiting Return -->
+<!-- Active Borrowings Awaiting Return (2-step: Click Row to Return Per Item) -->
 <div class="card" style="margin-bottom: 2rem;">
-    <div class="card-header">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
         <h3 class="card-title">
-            <span>⏳</span> รายการอุปกรณ์ที่ยังไม่ส่งคืน ({{ active_borrowings|length }} รายการ)
+            <span>⏳</span> รายการอุปกรณ์ที่ยังไม่ส่งคืน ({{ grouped_borrowings|length }} กลุ่ม • {{ active_borrowings|length }} รายการ)
         </h3>
+        <span style="font-size: 0.78rem; color: var(--text-muted);">👆 คลิกที่แถวรายการเพื่อดูรายละเอียดและเลือกรับคืนทีละชิ้น / รายการ</span>
     </div>
     <div class="card-body" style="padding: 0;">
-        {% if active_borrowings %}
+        {% if grouped_borrowings %}
             <div class="table-responsive">
                 <table class="table">
                     <thead>
                         <tr>
                             <th>รหัสยืม</th>
                             <th>ผู้ยืม</th>
-                            <th>รายการอุปกรณ์</th>
                             <th>จำนวน</th>
                             <th>วันที่ยืม</th>
                             <th>กำหนดส่งคืน</th>
                             <th>สถานะ</th>
-                            <th style="text-align: right;">ดำเนินการรับคืน</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for b in active_borrowings %}
-                            {% set is_late = b.is_overdue %}
-                            {% set days_late = 0 %}
-                            {% set est_fine = 0 %}
-                            {% if is_late %}
-                                {% set diff = now - b.due_date %}
-                                {% set days_late = diff.days if diff.days > 0 else 1 %}
-                                {% set est_fine = days_late * 100 %}
-                            {% endif %}
-                            <tr>
-                                <td style="font-family: monospace; font-weight: 600;">#{{ b.borrow_id }}</td>
+                        {% for grp in grouped_borrowings %}
+                            {% set item_count = grp.items|length %}
+                            <tr data-group-id="{{ grp.group_id }}"
+                                onclick="openReturnDetailModal(this.dataset.groupId)"
+                                style="cursor: pointer;"
+                                title="คลิกเพื่อดูรายละเอียดและเลือกรับคืน ({{ item_count }} รายการ)">
+                                <td style="font-family: monospace; font-weight: 700; color: var(--accent-blue);">#BRW-{{ grp.primary_borrow_id }}</td>
+                                <td style="font-weight: 600;">{{ grp.user.full_name }}</td>
+                                <td><strong>{{ item_count }}</strong> รายการ ({{ grp.total_quantity }} ชิ้น)</td>
+                                <td>{{ grp.borrow_date.strftime('%d/%m/%Y') }}</td>
+                                <td><strong>{{ grp.due_date.strftime('%d/%m/%Y') }}</strong></td>
                                 <td>
-                                    <div style="font-weight: 600;">{{ b.user.full_name }}</div>
-                                    <div style="font-size: 0.75rem; color: var(--text-muted);">{{ b.user.student_or_citizen_id }} ({{ b.user.role_display }})</div>
-                                </td>
-                                <td>
-                                    <div style="font-weight: 600;">{{ b.equipment.name }}</div>
-                                    <div style="font-size: 0.75rem; font-family: monospace; color: var(--text-muted);">{{ b.equipment.equipment_code }}</div>
-                                </td>
-                                <td><strong>{{ b.quantity }}</strong> ชิ้น</td>
-                                <td>{{ b.borrow_date.strftime('%d/%m/%Y') }}</td>
-                                <td>
-                                    <strong>{{ b.due_date.strftime('%d/%m/%Y %H:%M') }}</strong>
-                                </td>
-                                <td>
-                                    {% if is_late %}
-                                        <span class="badge badge-danger">
-                                            ⚠️ เกินกำหนด ({{ days_late }} วัน / ค่าปรับ {{ est_fine }} บ.)
-                                        </span>
+                                    {% if grp.is_overdue %}
+                                        <span class="badge badge-danger">⚠️ เกินกำหนด ({{ grp.max_late_days }} วัน)</span>
                                     {% else %}
                                         <span class="badge badge-primary">กำลังยืม</span>
                                     {% endif %}
-                                </td>
-                                <td style="text-align: right;">
-                                    <button type="button" class="btn btn-success btn-sm"
-                                        onclick="prepareReturnModal('{{ b.borrow_id }}', '{{ b.user.full_name }}', '{{ b.equipment.name }}', '{{ b.borrow_date.strftime('%d/%m/%Y') }}', '{{ b.due_date.strftime('%d/%m/%Y') }}', {{ 'true' if is_late else 'false' }}, {{ days_late }}, {{ est_fine }})">
-                                        📥 รับคืนอุปกรณ์
-                                    </button>
                                 </td>
                             </tr>
                         {% endfor %}
@@ -106,129 +94,669 @@
     </div>
 </div>
 
-<!-- Recent Returns History -->
+<!-- Recent Returns History (2-step: Click Borrower Row to View Returned Items & Print Forms/Receipts) -->
 <div class="card">
-    <div class="card-header">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
         <h3 class="card-title">
-            <span>📜</span> รายการที่รับคืนล่าสุด
+            <span>📜</span> รายการที่รับคืนล่าสุด ({{ grouped_recent_returns|length }} รายการ)
         </h3>
+        <span style="font-size: 0.78rem; color: var(--text-muted);">👆 คลิกที่ชื่อหรือแถวรายการเพื่อดูรายละเอียดและพิมพ์ใบรับคืน / ใบเสร็จค่าปรับ</span>
     </div>
     <div class="card-body" style="padding: 0;">
-        {% if recent_returns %}
+        {% if grouped_recent_returns %}
             <div class="table-responsive">
                 <table class="table">
                     <thead>
                         <tr>
                             <th>รหัสคืน</th>
-                            <th>อุปกรณ์</th>
                             <th>ผู้ยืม</th>
+                            <th>จำนวน</th>
                             <th>วันที่รับคืน</th>
-                            <th>สภาพอุปกรณ์</th>
-                            <th>คืนช้า (วัน)</th>
-                            <th>เจ้าหน้าที่ผู้ตรวจรับ</th>
-                            <th>ใบเสร็จค่าปรับ</th>
+                            <th>สถานะ / ค่าปรับ</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for ret in recent_returns %}
-                            <tr>
-                                <td style="font-family: monospace;">#RET-{{ ret.return_id }}</td>
-                                <td style="font-weight: 600;">{{ ret.borrowing.equipment.name }}</td>
-                                <td>{{ ret.borrowing.user.full_name }}</td>
-                                <td>{{ ret.return_date.strftime('%d/%m/%Y %H:%M') }}</td>
-                                <td><span class="badge badge-secondary">{{ ret.condition_display }}</span></td>
-                                <td>{{ ret.late_days }} วัน</td>
-                                <td>{{ ret.receiver.first_name }}</td>
+                        {% for rgrp in grouped_recent_returns %}
+                            {% set ret_count = rgrp.items|length %}
+                            <tr data-group-id="{{ rgrp.group_id }}"
+                                onclick="openRecentReturnDetailModal(this.dataset.groupId)"
+                                style="cursor: pointer;"
+                                title="คลิกเพื่อดูรายละเอียดและพิมพ์ใบรับคืน / ใบเสร็จค่าปรับ ({{ ret_count }} รายการ)">
+                                <td style="font-family: monospace; font-weight: 700; color: var(--accent-blue);">#RET-{{ rgrp.primary_return_id }}</td>
+                                <td style="font-weight: 600;">{{ rgrp.user.full_name }}</td>
+                                <td><strong>{{ ret_count }}</strong> รายการ ({{ rgrp.total_quantity }} ชิ้น)</td>
+                                <td>{{ rgrp.return_date.strftime('%d/%m/%Y') }}</td>
                                 <td>
-                                    <div style="display:flex; flex-direction:column; gap:0.3rem; align-items:flex-start;">
-                                        {% if ret.fine %}
-                                            <a href="{{ url_for('fine_receipt', fine_id=ret.fine.fine_id) }}" class="btn btn-secondary btn-sm">
-                                                🧾 {{ ret.fine.receipt_number }} ({{ ret.fine.total_fine|round(2) }} บ.)
-                                            </a>
-                                        {% else %}
-                                            <span style="color: var(--text-subtle); font-size: 0.8rem;">ไม่มีค่าปรับ</span>
-                                        {% endif %}
-                                        <a href="{{ url_for('return_form_print', return_id=ret.return_id) }}" target="_blank" class="btn btn-secondary btn-sm" style="font-size: 0.72rem; padding: 0.2rem 0.6rem;">
-                                            🖨️ ใบรับคืน
-                                        </a>
-                                    </div>
+                                    {% if rgrp.total_fine > 0 %}
+                                        <span class="badge {% if rgrp.has_unpaid %}badge-danger{% else %}badge-warning{% endif %}">
+                                            🧾 ค่าปรับ {{ "%.0f"|format(rgrp.total_fine) }} บ.{% if rgrp.has_unpaid %} (ค้างชำระ){% else %} (ชำระแล้ว){% endif %}
+                                        </span>
+                                    {% elif rgrp.has_damage %}
+                                        <span class="badge badge-warning">⚠️ มีรายการชำรุด/สูญหาย</span>
+                                    {% else %}
+                                        <span class="badge badge-success">✓ คืนครบปกติ</span>
+                                    {% endif %}
                                 </td>
                             </tr>
                         {% endfor %}
-
                     </tbody>
                 </table>
+            </div>
+        {% else %}
+            <div style="text-align: center; padding: 2.5rem; color: var(--text-muted);">
+                ยังไม่มีประวัติการรับคืน
             </div>
         {% endif %}
     </div>
 </div>
 
-<!-- Return & Fine Modal -->
-<div class="modal-backdrop" id="returnModal">
+<!-- Step 2: Full-Screen Return Detail & Per-Item Return Modal -->
+<div class="modal-backdrop" id="returnDetailModal">
     <div class="modal-box">
         <div class="modal-header">
-            <h2 class="modal-title">📥 บันทึกการตรวจรับคืนอุปกรณ์</h2>
-            <button type="button" class="modal-close" onclick="closeModal('returnModal')">✕</button>
+            <h2 class="modal-title">📥 รายละเอียดรายการค้างส่งคืน <span id="retDetailCode" style="font-family: monospace; color: var(--accent-blue);"></span></h2>
+            <button type="button" class="modal-close" onclick="closeModal('returnDetailModal')" aria-label="ปิด">✕</button>
         </div>
-        <form action="{{ url_for('admin_returns') }}" method="POST">
-            <div class="modal-body">
-                <input type="hidden" name="borrow_id" id="returnBorrowId">
+        <div class="modal-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.15rem; margin-bottom: 1.25rem; font-size: 0.9rem;">
+                <div><strong>ผู้ยืม:</strong> <span id="retDetailName"></span></div>
+                <div><strong>รหัสประจำตัว:</strong> <span id="retDetailIdCode"></span></div>
+                <div><strong>ประเภทผู้ใช้:</strong> <span id="retDetailRole"></span></div>
+                <div><strong>สาขา / แผนกวิชา:</strong> <span id="retDetailDept"></span></div>
+                <div><strong>โทรศัพท์:</strong> <span id="retDetailPhone"></span></div>
+                <div><strong>LINE ID:</strong> <span id="retDetailLine"></span></div>
+                <div><strong>วันที่ยืม:</strong> <span id="retDetailBorrowDate"></span></div>
+                <div><strong>กำหนดส่งคืน:</strong> <span id="retDetailDueDate"></span></div>
+                <div><strong>สถานะ:</strong> <span id="retDetailStatusBadge"></span></div>
+            </div>
 
-                <div style="background: var(--bg-subtle); padding: 1rem; border-radius: var(--radius-md); margin-bottom: 1.25rem;">
-                    <div style="font-weight: 700; font-size: 1rem; margin-bottom: 0.25rem;" id="returnEquipmentName"></div>
-                    <div style="font-size: 0.85rem; color: var(--text-muted);">
-                        ผู้ยืม: <strong id="returnBorrowerName"></strong> | วันที่ยืม: <span id="returnBorrowDate"></span> | กำหนดคืน: <span id="returnDueDate"></span>
+            <div class="card" style="margin-bottom: 1.25rem;">
+                <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                    <h3 class="card-title">🛠️ รายการอุปกรณ์ที่กำลังยืม (<span id="retDetailCountSummary"></span>)</h3>
+                    <div style="display: flex; gap: 0.45rem; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-success btn-sm" onclick="selectAllReturnItems(true)">✓ รับคืนทั้งหมด</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="selectAllReturnItems(false)">↺ ล้างการเลือก</button>
                     </div>
                 </div>
-
-                <!-- Overdue Fine Alert Box -->
-                <div id="returnOverdueAlert" style="display: none; background: var(--danger-bg); border: 1px solid var(--danger-border); padding: 0.85rem; border-radius: var(--radius-md); margin-bottom: 1.25rem; font-size: 0.85rem; color: var(--danger);">
-                    ⚠️ <strong>รายการนี้คืนเกินกำหนดส่ง:</strong> เลยกำหนดมาแล้ว <span id="returnLateDaysText" style="font-weight: 700;"></span> วัน
-                    <br>คิดค่าปรับคืนล่าช้าอัตโนมัติ: <strong id="returnLateFineText"></strong> บาท (อัตราวันละ 100 บาท)
-                </div>
-
-                <div class="form-group">
-                    <label class="form-label">สภาพอุปกรณ์ที่นำมาคืน <span style="color: var(--danger);">*</span></label>
-                    <select name="condition_status" class="form-control" required>
-                        <option value="normal">สภาพปกติสมบูรณ์ พร้อมนำเข้าสต็อกใช้งานต่อ</option>
-                        <option value="damaged">ชำรุดเสียหาย (ต้องส่งซ่อมบำรุงหรือคิดค่าชดเชย)</option>
-                        <option value="lost">สูญหาย (คิดค่าชดใช้ตามราคาสินทรัพย์)</option>
-                    </select>
-                </div>
-
-                <div class="form-group">
-                    <label class="form-label">ค่าปรับกรณีชำรุด / สูญหายเพิ่มเติม (บาท)</label>
-                    <input type="number" name="damage_fine" id="returnDamageFineInput" class="form-control" value="0" min="0" step="10">
-                    <div class="form-text">ระบุ 0 หากไม่มีความเสียหาย</div>
-                </div>
-
-                <div style="display: flex; justify-content: space-between; align-items: center; background: #f8fafc; border: 1px solid var(--border); padding: 0.75rem 1rem; border-radius: var(--radius-md); margin-bottom: 1.25rem;">
-                    <span style="font-weight: 600;">ยอดรวมค่าปรับทั้งหมด:</span>
-                    <span id="returnTotalFineDisplay" style="font-size: 1.25rem; font-weight: 700; color: var(--danger);">0.00 บาท</span>
-                </div>
-
-                <div class="form-row">
-                    <div class="form-group">
-                        <label class="form-label">ช่องทางชำระเงิน</label>
-                        <select name="payment_method" class="form-control">
-                            <option value="cash">เงินสด</option>
-                            <option value="transfer">โอนเงินเข้าบัญชีวิทยาลัย</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">สถานะการชำระเงิน</label>
-                        <select name="payment_status" class="form-control">
-                            <option value="paid">ชำระเรียบร้อยแล้ว (ออกใบเสร็จ)</option>
-                            <option value="unpaid">ค้างชำระ</option>
-                        </select>
+                <div class="card-body" style="padding: 0;">
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>รหัสอุปกรณ์</th>
+                                    <th>ชื่อวัสดุ / ครุภัณฑ์</th>
+                                    <th>จำนวนที่ยืม / รับคืน</th>
+                                    <th>กำหนดคืน / ค่าปรับล่าช้า</th>
+                                    <th style="min-width: 310px;">เลือกรับคืน &amp; ระบุสภาพแต่ละชิ้น</th>
+                                </tr>
+                            </thead>
+                            <tbody id="retDetailItemsBody"></tbody>
+                        </table>
                     </div>
                 </div>
             </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="closeModal('returnModal')">ยกเลิก</button>
-                <button type="submit" class="btn btn-primary" style="font-weight: 600;"><span>📥</span> บันทึกการรับคืน</button>
+
+            <!-- Fine & Payment Box (shown when total fine > 0) -->
+            <div id="retFinePaymentCard" class="card" style="display: none; border-color: var(--danger-border);">
+                <div class="card-header">
+                    <h3 class="card-title" style="color: var(--danger);">🧾 สรุปค่าปรับและการชำระเงิน</h3>
+                </div>
+                <div class="card-body">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; background: #f8fafc; border: 1px solid var(--border); padding: 0.85rem 1rem; border-radius: var(--radius-md); margin-bottom: 1rem;">
+                        <div style="font-size: 0.9rem; color: var(--text-muted);">
+                            ค่าปรับคืนช้า: <strong id="retLateFineSum">0.00</strong> บ. &nbsp;|&nbsp; ค่าปรับชำรุด/สูญหาย: <strong id="retDamageFineSum">0.00</strong> บ.
+                        </div>
+                        <div style="font-size: 1.2rem; font-weight: 700; color: var(--danger);">
+                            ยอดรวมค่าปรับ: <span id="retTotalFineSum">0.00</span> บาท
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label">ช่องทางชำระเงิน</label>
+                            <select id="retBatchPaymentMethod" class="form-control">
+                                <option value="cash">เงินสด</option>
+                                <option value="transfer">โอนเงินเข้าบัญชีวิทยาลัย</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">สถานะการชำระเงิน</label>
+                            <select id="retBatchPaymentStatus" class="form-control">
+                                <option value="paid">ชำระเรียบร้อยแล้ว (ออกใบเสร็จ)</option>
+                                <option value="unpaid">ค้างชำระ</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
             </div>
-        </form>
+        </div>
+        <div class="modal-footer" id="retDetailFooter" style="justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+            <span id="retSelectionSummary" style="font-size: 0.88rem; color: var(--text-muted); font-weight: 600;">เลือกรายการที่ต้องการรับคืน</span>
+            <div style="display: flex; gap: 0.6rem; align-items: center; margin-left: auto;">
+                <a id="retPrintPermitLink" href="#" target="_blank" class="btn btn-secondary">🖨️ ดู / พิมพ์ใบยืม</a>
+                <button type="button" id="retConfirmBatchBtn" class="btn btn-success" disabled onclick="submitReturnDecisions()">📥 ยืนยันรับคืนรายการที่เลือก</button>
+                <button type="button" class="btn btn-secondary" onclick="closeModal('returnDetailModal')">ปิด</button>
+            </div>
+        </div>
     </div>
 </div>
+
+<script id="returnsDetailJson" type="application/json">
+{
+{% for grp in grouped_borrowings %}
+    {{ grp.group_id|tojson }}: {
+        "group_id": {{ grp.group_id|tojson }},
+        "primary_borrow_id": {{ grp.primary_borrow_id }},
+        "user_name": {{ grp.user.full_name|tojson }},
+        "id_code": {{ grp.user.student_or_citizen_id|tojson }},
+        "role_display": {{ grp.user.role_display|tojson }},
+        "department": {{ (grp.user.department or '-')|tojson }},
+        "phone": {{ (grp.user.phone_number or 'ไม่มีเบอร์')|tojson }},
+        "line_id": {{ (grp.user.line_user_id or '-')|tojson }},
+        "borrow_date": {{ grp.borrow_date.strftime('%d/%m/%Y %H:%M น.')|tojson }},
+        "due_date": {{ grp.due_date.strftime('%d/%m/%Y')|tojson }},
+        "is_overdue": {{ grp.is_overdue|tojson }},
+        "max_late_days": {{ grp.max_late_days }},
+        "decide_url": {{ url_for('decide_returns')|tojson }},
+        "permit_url": {{ url_for('borrow_permit', borrow_id=grp.primary_borrow_id)|tojson }},
+        "items": [
+            {% for b in grp.items %}
+                {% set item_late = b.is_overdue %}
+                {% set item_late_days = 0 %}
+                {% set item_late_fine = 0 %}
+                {% if item_late %}
+                    {% set diff = now - b.due_date %}
+                    {% set item_late_days = (diff.days + (1 if diff.seconds > 3600 else 0)) %}
+                    {% if item_late_days < 1 %}{% set item_late_days = 1 %}{% endif %}
+                    {% set item_late_fine = item_late_days * fine_per_day %}
+                {% endif %}
+                {
+                    "borrow_id": {{ b.borrow_id }},
+                    "code": {{ b.equipment.equipment_code|tojson }},
+                    "name": {{ b.equipment.name|tojson }},
+                    "quantity": {{ b.quantity }},
+                    "due_date": {{ b.due_date.strftime('%d/%m/%Y')|tojson }},
+                    "is_overdue": {{ item_late|tojson }},
+                    "late_days": {{ item_late_days }},
+                    "late_fine": {{ item_late_fine }}
+                }{% if not loop.last %},{% endif %}
+            {% endfor %}
+        ]
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+}
+</script>
+
+<script>
+const RETURNS_DETAIL_MAP = JSON.parse(document.getElementById('returnsDetailJson').textContent || '{}');
+let CURRENT_RETURN_GROUP = null;
+let RETURN_SELECTIONS = {};
+
+function getReturnRow(borrowId) {
+    return document.querySelector(`#retDetailItemsBody tr[data-borrow-id="${borrowId}"]`);
+}
+
+function updateReturnSummary() {
+    if (!CURRENT_RETURN_GROUP) return;
+    let selectedItems = 0;
+    let selectedQty = 0;
+    let lateSum = 0;
+    let damageSum = 0;
+
+    CURRENT_RETURN_GROUP.items.forEach(item => {
+        const sel = RETURN_SELECTIONS[item.borrow_id];
+        if (!sel || !sel.selected) return;
+        selectedItems++;
+        const tr = getReturnRow(item.borrow_id);
+        const qtyInput = tr ? tr.querySelector('.ret-qty-input') : null;
+        const fineInput = tr ? tr.querySelector('.ret-damage-input') : null;
+        const q = qtyInput ? Math.max(1, Math.min(item.quantity, parseInt(qtyInput.value || item.quantity, 10) || item.quantity)) : item.quantity;
+        const df = fineInput ? Math.max(0, parseFloat(fineInput.value || '0') || 0) : 0;
+        sel.return_qty = q;
+        sel.damage_fine = df;
+        selectedQty += q;
+        lateSum += Number(item.late_fine || 0);
+        damageSum += df;
+    });
+
+    const totalFine = lateSum + damageSum;
+    const fineCard = document.getElementById('retFinePaymentCard');
+    if (fineCard) {
+        fineCard.style.display = totalFine > 0 ? 'block' : 'none';
+    }
+    const lateEl = document.getElementById('retLateFineSum');
+    const dmgEl = document.getElementById('retDamageFineSum');
+    const totEl = document.getElementById('retTotalFineSum');
+    if (lateEl) lateEl.textContent = lateSum.toFixed(2);
+    if (dmgEl) dmgEl.textContent = damageSum.toFixed(2);
+    if (totEl) totEl.textContent = totalFine.toFixed(2);
+
+    const summaryEl = document.getElementById('retSelectionSummary');
+    if (summaryEl) {
+        summaryEl.textContent = selectedItems > 0
+            ? `✓ เลือกรับคืน ${selectedItems} รายการ (${selectedQty} ชิ้น)` + (totalFine > 0 ? ` • ค่าปรับรวม ${totalFine.toFixed(2)} บาท` : ' • ไม่มีค่าปรับ')
+            : 'เลือกรายการที่ต้องการรับคืน (สามารถรับคืนบางชิ้นและค้างชิ้นอื่นไว้ได้)';
+    }
+    const btn = document.getElementById('retConfirmBatchBtn');
+    if (btn) btn.disabled = selectedItems === 0;
+}
+
+function toggleReturnItem(borrowId, forceState = null) {
+    const cur = RETURN_SELECTIONS[borrowId];
+    if (!cur) return;
+    cur.selected = forceState !== null ? Boolean(forceState) : !cur.selected;
+
+    const tr = getReturnRow(borrowId);
+    if (tr) {
+        const btnToggle = tr.querySelector('.btn-toggle-return');
+        const qtyWrap = tr.querySelector('.ret-qty-wrap');
+        const condWrap = tr.querySelector('.ret-cond-wrap');
+        if (btnToggle) {
+            btnToggle.className = cur.selected
+                ? 'btn btn-success btn-sm btn-toggle-return'
+                : 'btn btn-secondary btn-sm btn-toggle-return';
+            btnToggle.textContent = cur.selected ? '✓ เลือกรับคืน' : '📥 รับคืนชิ้นนี้';
+        }
+        if (qtyWrap) qtyWrap.style.display = cur.selected ? 'inline-flex' : 'none';
+        if (condWrap) condWrap.style.display = cur.selected ? 'flex' : 'none';
+        tr.style.background = cur.selected ? 'rgba(16, 185, 129, 0.08)' : '';
+    }
+    updateReturnSummary();
+}
+
+function selectAllReturnItems(selected) {
+    if (!CURRENT_RETURN_GROUP) return;
+    CURRENT_RETURN_GROUP.items.forEach(item => toggleReturnItem(item.borrow_id, selected));
+}
+
+function submitReturnDecisions() {
+    if (!CURRENT_RETURN_GROUP) return;
+    const payload = [];
+    let totalQty = 0;
+
+    CURRENT_RETURN_GROUP.items.forEach(item => {
+        const sel = RETURN_SELECTIONS[item.borrow_id];
+        if (!sel || !sel.selected) return;
+        const tr = getReturnRow(item.borrow_id);
+        const qtyInput = tr ? tr.querySelector('.ret-qty-input') : null;
+        const condSelect = tr ? tr.querySelector('.ret-cond-select') : null;
+        const fineInput = tr ? tr.querySelector('.ret-damage-input') : null;
+
+        const qty = qtyInput ? Math.max(1, Math.min(item.quantity, parseInt(qtyInput.value || item.quantity, 10) || item.quantity)) : item.quantity;
+        const cond = condSelect ? condSelect.value : 'normal';
+        const dmg = fineInput ? Math.max(0, parseFloat(fineInput.value || '0') || 0) : 0;
+
+        totalQty += qty;
+        payload.push({
+            borrow_id: item.borrow_id,
+            return_qty: qty,
+            condition_status: cond,
+            damage_fine: dmg
+        });
+    });
+
+    if (payload.length === 0) {
+        alert('กรุณาเลือกรายการที่ต้องการรับคืนอย่างน้อย 1 รายการ');
+        return;
+    }
+
+    if (!confirm(`ยืนยันการบันทึกรับคืน ${payload.length} รายการ (${totalQty} ชิ้น) ของ ${CURRENT_RETURN_GROUP.user_name}?`)) {
+        return;
+    }
+
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = CURRENT_RETURN_GROUP.decide_url;
+
+    const jsonInput = document.createElement('input');
+    jsonInput.type = 'hidden';
+    jsonInput.name = 'returns_json';
+    jsonInput.value = JSON.stringify(payload);
+    form.appendChild(jsonInput);
+
+    const pm = document.getElementById('retBatchPaymentMethod')?.value || 'cash';
+    const ps = document.getElementById('retBatchPaymentStatus')?.value || 'paid';
+
+    const pmInput = document.createElement('input');
+    pmInput.type = 'hidden';
+    pmInput.name = 'payment_method';
+    pmInput.value = pm;
+    form.appendChild(pmInput);
+
+    const psInput = document.createElement('input');
+    psInput.type = 'hidden';
+    psInput.name = 'payment_status';
+    psInput.value = ps;
+    form.appendChild(psInput);
+
+    document.body.appendChild(form);
+    form.submit();
+}
+
+function openReturnDetailModal(groupId) {
+    const grp = RETURNS_DETAIL_MAP[String(groupId)];
+    if (!grp) return;
+
+    CURRENT_RETURN_GROUP = grp;
+    RETURN_SELECTIONS = {};
+
+    const totalQty = grp.items.reduce((s, it) => s + Number(it.quantity || 0), 0);
+    document.getElementById('retDetailCode').textContent = `#BRW-${grp.primary_borrow_id}`;
+    document.getElementById('retDetailName').textContent = grp.user_name;
+    document.getElementById('retDetailIdCode').textContent = grp.id_code;
+    document.getElementById('retDetailRole').textContent = grp.role_display;
+    document.getElementById('retDetailDept').textContent = grp.department;
+    document.getElementById('retDetailPhone').textContent = grp.phone;
+    document.getElementById('retDetailLine').textContent = grp.line_id;
+    document.getElementById('retDetailBorrowDate').textContent = grp.borrow_date;
+    document.getElementById('retDetailDueDate').textContent = grp.due_date;
+    document.getElementById('retDetailCountSummary').textContent = `${grp.items.length} รายการ • รวม ${totalQty} ชิ้น`;
+    document.getElementById('retDetailStatusBadge').innerHTML = grp.is_overdue
+        ? `<span class="badge badge-danger">⚠️ เกินกำหนด (${grp.max_late_days} วัน)</span>`
+        : `<span class="badge badge-primary">กำลังยืม</span>`;
+    const permitLink = document.getElementById('retPrintPermitLink');
+    if (permitLink && grp.permit_url) permitLink.href = grp.permit_url;
+
+    const tbody = document.getElementById('retDetailItemsBody');
+    tbody.replaceChildren();
+
+    grp.items.forEach(item => {
+        RETURN_SELECTIONS[item.borrow_id] = {
+            selected: false,
+            return_qty: item.quantity,
+            condition_status: 'normal',
+            damage_fine: 0
+        };
+
+        const tr = document.createElement('tr');
+        tr.dataset.borrowId = String(item.borrow_id);
+
+        const tdCode = document.createElement('td');
+        tdCode.style.fontFamily = 'monospace';
+        tdCode.textContent = item.code;
+
+        const tdName = document.createElement('td');
+        tdName.style.fontWeight = '600';
+        tdName.textContent = item.name;
+
+        const tdQty = document.createElement('td');
+        const qtySpan = document.createElement('span');
+        qtySpan.textContent = `${item.quantity} ชิ้น`;
+        tdQty.appendChild(qtySpan);
+
+        if (item.quantity > 1) {
+            const qtyWrap = document.createElement('div');
+            qtyWrap.className = 'ret-qty-wrap';
+            qtyWrap.style.cssText = 'display: none; align-items: center; gap: 0.35rem; margin-left: 0.55rem; font-size: 0.82rem; color: var(--success);';
+            const lbl = document.createElement('span');
+            lbl.textContent = 'คืน:';
+            const num = document.createElement('input');
+            num.type = 'number';
+            num.className = 'form-control ret-qty-input';
+            num.min = '1';
+            num.max = String(item.quantity);
+            num.value = String(item.quantity);
+            num.style.cssText = 'width: 62px; padding: 0.18rem 0.4rem; height: auto;';
+            num.oninput = () => updateReturnSummary();
+            qtyWrap.append(lbl, num);
+            tdQty.appendChild(qtyWrap);
+        }
+
+        const tdDue = document.createElement('td');
+        if (item.is_overdue) {
+            const b = document.createElement('span');
+            b.className = 'badge badge-danger';
+            b.textContent = `เกิน ${item.late_days} วัน (${Number(item.late_fine || 0).toFixed(0)} บ.)`;
+            tdDue.appendChild(b);
+        } else {
+            const b = document.createElement('span');
+            b.className = 'badge badge-secondary';
+            b.textContent = `ปกติ (${item.due_date})`;
+            tdDue.appendChild(b);
+        }
+
+        const tdAction = document.createElement('td');
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;';
+
+        const btnToggle = document.createElement('button');
+        btnToggle.type = 'button';
+        btnToggle.className = 'btn btn-secondary btn-sm btn-toggle-return';
+        btnToggle.textContent = '📥 รับคืนชิ้นนี้';
+        btnToggle.onclick = () => toggleReturnItem(item.borrow_id);
+
+        const condWrap = document.createElement('div');
+        condWrap.className = 'ret-cond-wrap';
+        condWrap.style.cssText = 'display: none; align-items: center; gap: 0.4rem; flex-wrap: wrap;';
+
+        const sel = document.createElement('select');
+        sel.className = 'form-control ret-cond-select';
+        sel.style.cssText = 'width: auto; min-width: 145px; padding: 0.22rem 0.5rem; font-size: 0.82rem; height: auto;';
+        [
+            ['normal', 'สภาพปกติสมบูรณ์'],
+            ['damaged', 'ชำรุดเสียหาย'],
+            ['lost', 'สูญหาย']
+        ].forEach(([val, label]) => {
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = label;
+            sel.appendChild(opt);
+        });
+
+        const fineIn = document.createElement('input');
+        fineIn.type = 'number';
+        fineIn.className = 'form-control ret-damage-input';
+        fineIn.min = '0';
+        fineIn.step = '10';
+        fineIn.value = '0';
+        fineIn.placeholder = 'ค่าปรับเพิ่มเติม';
+        fineIn.title = 'ค่าปรับกรณีชำรุด / สูญหาย (บาท)';
+        fineIn.style.cssText = 'width: 92px; padding: 0.22rem 0.45rem; font-size: 0.82rem; height: auto;';
+        fineIn.oninput = () => updateReturnSummary();
+
+        const unitLbl = document.createElement('span');
+        unitLbl.style.cssText = 'font-size: 0.8rem; color: var(--text-muted);';
+        unitLbl.textContent = 'บ.';
+
+        condWrap.append(sel, fineIn, unitLbl);
+        wrap.append(btnToggle, condWrap);
+        tdAction.appendChild(wrap);
+
+        tr.append(tdCode, tdName, tdQty, tdDue, tdAction);
+        tbody.appendChild(tr);
+    });
+
+    updateReturnSummary();
+    openModal('returnDetailModal');
+}
+</script>
+
+<!-- Recent Return Detail Modal (Full-Screen: Print Return Forms & Fine Receipts) -->
+<div class="modal-backdrop" id="recentReturnDetailModal">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h2 class="modal-title">📜 รายละเอียดการรับคืน <span id="recRetCode" style="font-family: monospace; color: var(--accent-blue);"></span></h2>
+            <button type="button" class="modal-close" onclick="closeModal('recentReturnDetailModal')" aria-label="ปิด">✕</button>
+        </div>
+        <div class="modal-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.15rem; margin-bottom: 1.25rem; font-size: 0.9rem;">
+                <div><strong>ผู้ยืม:</strong> <span id="recRetName"></span></div>
+                <div><strong>รหัสประจำตัว:</strong> <span id="recRetIdCode"></span></div>
+                <div><strong>ประเภทผู้ใช้:</strong> <span id="recRetRole"></span></div>
+                <div><strong>สาขา / แผนกวิชา:</strong> <span id="recRetDept"></span></div>
+                <div><strong>โทรศัพท์:</strong> <span id="recRetPhone"></span></div>
+                <div><strong>LINE ID:</strong> <span id="recRetLine"></span></div>
+                <div><strong>วันที่รับคืน:</strong> <span id="recRetDate"></span></div>
+                <div><strong>เจ้าหน้าที่ผู้ตรวจรับ:</strong> <span id="recRetReceiver"></span></div>
+                <div><strong>ยอดค่าปรับรวม:</strong> <span id="recRetFineSummary"></span></div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h3 class="card-title">📦 รายการที่รับคืนทั้งหมด (<span id="recRetCountSummary"></span>)</h3>
+                </div>
+                <div class="card-body" style="padding: 0;">
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>รหัสคืน</th>
+                                    <th>รหัสอุปกรณ์</th>
+                                    <th>ชื่อวัสดุ / ครุภัณฑ์</th>
+                                    <th>จำนวน</th>
+                                    <th>สภาพอุปกรณ์</th>
+                                    <th>คืนช้า</th>
+                                    <th>ค่าปรับ</th>
+                                    <th style="text-align: right;">เอกสารสำหรับพิมพ์</th>
+                                </tr>
+                            </thead>
+                            <tbody id="recRetItemsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeModal('recentReturnDetailModal')">ปิด</button>
+        </div>
+    </div>
+</div>
+
+<script id="recentReturnsDetailJson" type="application/json">
+{
+{% for rgrp in grouped_recent_returns %}
+    {{ rgrp.group_id|tojson }}: {
+        "group_id": {{ rgrp.group_id|tojson }},
+        "primary_return_id": {{ rgrp.primary_return_id }},
+        "user_name": {{ rgrp.user.full_name|tojson }},
+        "id_code": {{ rgrp.user.student_or_citizen_id|tojson }},
+        "role_display": {{ rgrp.user.role_display|tojson }},
+        "department": {{ (rgrp.user.department or '-')|tojson }},
+        "phone": {{ (rgrp.user.phone_number or 'ไม่มีเบอร์')|tojson }},
+        "line_id": {{ (rgrp.user.line_user_id or '-')|tojson }},
+        "return_date": {{ rgrp.return_date.strftime('%d/%m/%Y %H:%M น.')|tojson }},
+        "receivers": {{ rgrp.receiver_names|tojson }},
+        "total_quantity": {{ rgrp.total_quantity }},
+        "total_fine": {{ rgrp.total_fine }},
+        "has_unpaid": {{ rgrp.has_unpaid|tojson }},
+        "items": [
+            {% for ret in rgrp.items %}
+            {
+                "return_id": {{ ret.return_id }},
+                "code": {{ ret.borrowing.equipment.equipment_code|tojson }},
+                "name": {{ ret.borrowing.equipment.name|tojson }},
+                "quantity": {{ ret.borrowing.quantity }},
+                "condition_status": {{ ret.condition_status|tojson }},
+                "condition_display": {{ ret.condition_display|tojson }},
+                "late_days": {{ ret.late_days or 0 }},
+                "return_form_url": {{ url_for('return_form_print', return_id=ret.return_id)|tojson }},
+                "fine": {% if ret.fine %}{
+                    "receipt_number": {{ ret.fine.receipt_number|tojson }},
+                    "total_fine": {{ ret.fine.total_fine }},
+                    "payment_status": {{ ret.fine.payment_status|tojson }},
+                    "receipt_url": {{ url_for('fine_receipt', fine_id=ret.fine.fine_id)|tojson }}
+                }{% else %}null{% endif %}
+            }{% if not loop.last %},{% endif %}
+            {% endfor %}
+        ]
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+}
+</script>
+
+<script>
+const RECENT_RETURNS_MAP = JSON.parse(document.getElementById('recentReturnsDetailJson').textContent || '{}');
+
+function openRecentReturnDetailModal(groupId) {
+    const grp = RECENT_RETURNS_MAP[String(groupId)];
+    if (!grp) return;
+
+    document.getElementById('recRetCode').textContent = `#RET-${grp.primary_return_id}`;
+    document.getElementById('recRetName').textContent = grp.user_name;
+    document.getElementById('recRetIdCode').textContent = grp.id_code;
+    document.getElementById('recRetRole').textContent = grp.role_display;
+    document.getElementById('recRetDept').textContent = grp.department;
+    document.getElementById('recRetPhone').textContent = grp.phone;
+    document.getElementById('recRetLine').textContent = grp.line_id;
+    document.getElementById('recRetDate').textContent = grp.return_date;
+    document.getElementById('recRetReceiver').textContent = grp.receivers;
+    document.getElementById('recRetCountSummary').textContent = `${grp.items.length} รายการ • รวม ${grp.total_quantity} ชิ้น`;
+
+    const fineEl = document.getElementById('recRetFineSummary');
+    if (grp.total_fine > 0) {
+        fineEl.innerHTML = `<span class="badge ${grp.has_unpaid ? 'badge-danger' : 'badge-warning'}">${Number(grp.total_fine).toFixed(2)} บาท (${grp.has_unpaid ? 'มีรายการค้างชำระ' : 'ชำระแล้ว'})</span>`;
+    } else {
+        fineEl.innerHTML = `<span class="badge badge-success">ไม่มีค่าปรับ</span>`;
+    }
+
+    const tbody = document.getElementById('recRetItemsBody');
+    tbody.replaceChildren();
+    grp.items.forEach(item => {
+        const tr = document.createElement('tr');
+
+        const tdId = document.createElement('td');
+        tdId.style.fontFamily = 'monospace';
+        tdId.style.fontWeight = '700';
+        tdId.textContent = `#RET-${item.return_id}`;
+
+        const tdCode = document.createElement('td');
+        tdCode.style.fontFamily = 'monospace';
+        tdCode.textContent = item.code;
+
+        const tdName = document.createElement('td');
+        tdName.style.fontWeight = '600';
+        tdName.textContent = item.name;
+
+        const tdQty = document.createElement('td');
+        tdQty.textContent = `${item.quantity} ชิ้น`;
+
+        const tdCond = document.createElement('td');
+        const condBadge = document.createElement('span');
+        condBadge.className = item.condition_status === 'normal'
+            ? 'badge badge-success'
+            : (item.condition_status === 'damaged' ? 'badge-warning' : 'badge-danger');
+        condBadge.textContent = item.condition_display;
+        tdCond.appendChild(condBadge);
+
+        const tdLate = document.createElement('td');
+        tdLate.textContent = item.late_days > 0 ? `${item.late_days} วัน` : 'ตรงเวลา';
+
+        const tdFine = document.createElement('td');
+        if (item.fine) {
+            const fSpan = document.createElement('span');
+            fSpan.className = item.fine.payment_status === 'paid' ? 'badge badge-secondary' : 'badge badge-danger';
+            fSpan.textContent = `${Number(item.fine.total_fine).toFixed(2)} บ.`;
+            tdFine.appendChild(fSpan);
+        } else {
+            tdFine.textContent = '-';
+        }
+
+        const tdDocs = document.createElement('td');
+        tdDocs.style.textAlign = 'right';
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display: inline-flex; gap: 0.4rem; align-items: center; flex-wrap: wrap;';
+
+        const printRet = document.createElement('a');
+        printRet.href = item.return_form_url;
+        printRet.target = '_blank';
+        printRet.className = 'btn btn-secondary btn-sm';
+        printRet.textContent = '🖨️ พิมพ์ใบรับคืน';
+        wrap.appendChild(printRet);
+
+        if (item.fine) {
+            const printFine = document.createElement('a');
+            printFine.href = item.fine.receipt_url;
+            printFine.target = '_blank';
+            printFine.className = 'btn btn-primary btn-sm';
+            printFine.textContent = `🧾 ใบเสร็จ (${item.fine.receipt_number})`;
+            wrap.appendChild(printFine);
+        }
+
+        tdDocs.appendChild(wrap);
+        tr.append(tdId, tdCode, tdName, tdQty, tdCond, tdLate, tdFine, tdDocs);
+        tbody.appendChild(tr);
+    });
+
+    openModal('recentReturnDetailModal');
+}
+</script>
 {% endblock %}

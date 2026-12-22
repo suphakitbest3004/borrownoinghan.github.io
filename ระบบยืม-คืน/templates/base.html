@@ -7,7 +7,7 @@
     <meta name="keywords" content="ระบบยืมคืน, ยืมคืนครุภัณฑ์, วิทยาลัยการอาชีพหนองหาน, ยืมพัสดุ, หนองหาน, อุดรธานี, อาชีวศึกษา, สอศ, nonghan, borrow return system">
     <meta name="author" content="วิทยาลัยการอาชีพหนองหาน">
     <meta name="robots" content="index, follow">
-    <meta name="theme-color" content="#0f172a">
+    <meta name="theme-color" content="#0369a1">
 
     <!-- Open Graph / Facebook / LINE -->
     <meta property="og:type" content="website">
@@ -22,6 +22,8 @@
     <meta name="twitter:description" content="ระบบสารสนเทศบริการยืม-คืนวัสดุและครุภัณฑ์ออนไลน์ วิทยาลัยการอาชีพหนองหาน">
 
     <title>{% block title %}ระบบบริการยืม-คืนวัสดุและครุภัณฑ์{% endblock %} | วิทยาลัยการอาชีพหนองหาน</title>
+    <link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='images/college_logo.jpg') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/college_logo.jpg') }}">
     <!-- Google Fonts Preconnect & Font Stacks: Noto Sans Thai & Prompt -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -30,7 +32,7 @@
     <!-- Bootstrap 5.3.3 Mobile-First Framework -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
 
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=20261201a">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v=20261222l">
     <style>
         /* Placeholder & Hint Text Styling - จางลงมาก ชัดเจน นุ่มนวล ไม่สับสนกับข้อความจริง */
         input::placeholder,
@@ -81,14 +83,25 @@
     </style>
     {% block extra_head %}{% endblock %}
 </head>
-<body class="{% if current_user %}logged-in{% else %}guest-layout{% endif %}">
+<body class="{% if current_user %}logged-in{% else %}guest-layout{% endif %} page-entering" data-user-id="{{ current_user.user_id if current_user else 'guest' }}">
+    <!-- Scroll-Expansion Page Transition Overlay -->
+    <div id="pageExpandTransition" class="page-expand-transition" aria-hidden="true">
+        <div class="page-expand-backdrop"></div>
+        <div class="page-expand-card">
+            <img src="{{ url_for('static', filename='images/college_logo.jpg') }}" alt="วิทยาลัยการอาชีพหนองหาน" class="page-expand-logo">
+            <div class="page-expand-title" id="pageExpandTitle">ระบบบริการยืม-คืนวัสดุและครุภัณฑ์</div>
+            <div class="page-expand-sub">วิทยาลัยการอาชีพหนองหาน</div>
+        </div>
+    </div>
     {% block guest_navbar %}
     {% if not current_user and request.endpoint not in ['index', 'login', 'register'] %}
     <!-- GUEST TOP NAVIGATION BAR (สำหรับผู้ใช้งานก่อนเข้าสู่ระบบ) -->
     <header class="guest-navbar">
         <div class="guest-nav-inner">
             <a href="{{ url_for('index') }}" class="brand">
-                <div class="brand-icon">📦</div>
+                <div class="brand-icon brand-logo-wrap">
+                    <img src="{{ url_for('static', filename='images/college_logo.jpg') }}" alt="ตราวิทยาลัยการอาชีพหนองหาน" class="brand-logo-img">
+                </div>
                 <div class="brand-title">
                     <span class="main-text">ระบบยืม-คืน</span>
                     <span class="sub-text">วิทยาลัยการอาชีพหนองหาน</span>
@@ -184,7 +197,9 @@
             <!-- Sidebar Header: Brand + Controls -->
             <div class="sidebar-header">
                 <a href="{{ url_for('catalog') if current_user.role not in ['admin', 'staff'] else url_for('admin_requests') }}" class="brand">
-                    <div class="brand-icon">📦</div>
+                    <div class="brand-icon brand-logo-wrap">
+                        <img src="{{ url_for('static', filename='images/college_logo.jpg') }}" alt="ตราวิทยาลัยการอาชีพหนองหาน" class="brand-logo-img">
+                    </div>
                     <div class="brand-title">
                         <span class="main-text">ระบบยืม-คืน</span>
                         <span class="sub-text">วิทยาลัยการอาชีพหนองหาน</span>
@@ -328,6 +343,10 @@
                             <span class="sidebar-icon">📨</span>
                             <span class="link-text">บันทึกแจ้งเตือน</span>
                         </a>
+                        <a href="{{ url_for('audit_logs') }}" class="sidebar-link {% if request.endpoint == 'audit_logs' %}active{% endif %}" title="ประวัติการเปลี่ยนแปลงข้อมูล">
+                            <span class="sidebar-icon">🧾</span>
+                            <span class="link-text">ประวัติการทำรายการ</span>
+                        </a>
                     {% endif %}
                 {% endif %}
             </nav>
@@ -375,6 +394,18 @@
             <!-- Full-Width Responsive Footer -->
             <footer class="app-footer">
                 <div class="footer-inner">
+                    <div class="footer-brand-col">
+                        <strong>ระบบสารสนเทศบริการยืม-คืนวัสดุและครุภัณฑ์พร้อมการแจ้งเตือน</strong>
+                        <div class="footer-sub">วิทยาลัยการอาชีพหนองหาน สำนักงานคณะกรรมการการอาชีวศึกษา</div>
+                    </div>
+                    <div class="footer-info-col">
+                        <span class="footer-badge">⚡ Real-time Notifications</span>
+                        <span>รองรับการแจ้งเตือนอัตโนมัติผ่าน Email และ LINE Messaging API</span>
+                    </div>
+                </div>
+            </footer>
+        </div>
+    </div>
 
     {% if current_user %}
     <!-- MOBILE BOTTOM QUICK NAVIGATION BAR (< 768px) -->
@@ -488,7 +519,7 @@
 
     <!-- Bootstrap 5 Bundle JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
-    <script src="{{ url_for('static', filename='js/main.js') }}?v=20261126d"></script>
+    <script src="{{ url_for('static', filename='js/main.js') }}?v=20261222a"></script>
     <script src="{{ url_for('static', filename='js/chatbot.js') }}?v=20261201a"></script>
     {% block extra_scripts %}{% endblock %}
 </body>

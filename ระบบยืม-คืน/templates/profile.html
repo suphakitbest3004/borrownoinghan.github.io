@@ -125,59 +125,44 @@
 
 <!-- TAB 2: ACTIVE BORROWINGS & REQUESTS (การยืม-คืน) -->
 <div id="tabProfileBorrowings" class="tab-pane" style="display: none;">
-    <!-- Section 1: Active Borrowings (กำลังยืมอยู่) -->
+    <!-- Section 1: Active Borrowings (กำลังยืมอยู่ - 2-step: คลิกดูรายละเอียดและพิมพ์ใบยืม) -->
     <div class="card" style="margin-bottom: 16px;">
-        <div class="card-header">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
             <h3 class="card-title">
-                <span>📦</span> รายการอุปกรณ์ที่กำลังยืมอยู่ในขณะนี้
+                <span>📦</span> รายการอุปกรณ์ที่กำลังยืมอยู่ในขณะนี้ ({{ grouped_active_borrowings|length }} กลุ่ม • {{ active_borrowings|length }} รายการ)
             </h3>
-            <span class="badge badge-info">{{ active_borrowings|length }} รายการ</span>
+            <span style="font-size: 0.78rem; color: var(--text-muted);">👆 คลิกที่แถวรายการเพื่อดูรายละเอียดทั้งหมดและพิมพ์ใบยืม</span>
         </div>
         <div class="card-body" style="padding: 0;">
-            {% if active_borrowings %}
+            {% if grouped_active_borrowings %}
                 <div class="table-responsive">
                     <table class="table">
                         <thead>
                             <tr>
                                 <th>รหัสยืม</th>
-                                <th>อุปกรณ์</th>
+                                <th>ผู้ยืม</th>
                                 <th>จำนวน</th>
                                 <th>วันที่เริ่มยืม</th>
-                                <th>กำหนดส่งคืน</th>
-                                <th>สถานะ / คงเหลือ</th>
+                                <th>กำหนดส่งคืน / สถานะ</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {% for item in active_borrowings %}
-                                <tr>
-                                    <td style="font-family: monospace; font-weight: 600;">#{{ item.borrow_id }}</td>
+                            {% for grp in grouped_active_borrowings %}
+                                {% set item_count = grp.items|length %}
+                                <tr data-group-id="{{ grp.group_id }}"
+                                    onclick="openMyActiveBorrowModal(this.dataset.groupId)"
+                                    style="cursor: pointer;"
+                                    title="คลิกเพื่อดูรายละเอียดและพิมพ์ใบยืม ({{ item_count }} รายการ)">
+                                    <td style="font-family: monospace; font-weight: 700; color: var(--accent-blue);">#BRW-{{ grp.primary_borrow_id }}</td>
+                                    <td style="font-weight: 600;">{{ grp.user.full_name }}</td>
+                                    <td><strong>{{ item_count }}</strong> รายการ ({{ grp.total_quantity }} ชิ้น)</td>
+                                    <td>{{ grp.borrow_date.strftime('%d/%m/%Y') }}</td>
                                     <td>
-                                        <div style="display: flex; align-items: center; gap: 0.75rem;">
-                                            {% if item.equipment.image_path %}
-                                                <img src="{{ url_for('static', filename=item.equipment.image_path) }}" alt="" style="width: 36px; height: 36px; border-radius: var(--radius-sm); object-fit: cover; border: 1px solid var(--border);">
-                                            {% else %}
-                                                <div style="width: 36px; height: 36px; background: var(--bg-subtle); display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm);">📦</div>
-                                            {% endif %}
-                                            <div>
-                                                <div style="font-weight: 600;">{{ item.equipment.name }}</div>
-                                                <div style="font-size: 0.75rem; color: var(--text-muted); font-family: monospace;">{{ item.equipment.equipment_code }} | 📍 {{ item.equipment.location.location_name }}</div>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td><strong>{{ item.quantity }}</strong> รายการ</td>
-                                    <td>{{ item.borrow_date.strftime('%d/%m/%Y %H:%M น.') }}</td>
-                                    <td>
-                                        <strong>{{ item.due_date.strftime('%d/%m/%Y %H:%M น.') }}</strong>
-                                    </td>
-                                    <td>
-                                        {% if item.is_overdue %}
-                                            <span class="badge badge-danger">
-                                                ⚠️ เกินกำหนดส่ง (ค่าปรับ 100 บ./วัน)
-                                            </span>
+                                        <strong>{{ grp.due_date.strftime('%d/%m/%Y') }}</strong>
+                                        {% if grp.is_overdue %}
+                                            <span class="badge badge-danger" style="margin-left: 0.4rem;">⚠️ เกินกำหนด ({{ grp.max_late_days }} วัน)</span>
                                         {% else %}
-                                            <span class="badge badge-primary">
-                                                กำลังยืมปกติ
-                                            </span>
+                                            <span class="badge badge-primary" style="margin-left: 0.4rem;">กำลังยืมปกติ</span>
                                         {% endif %}
                                     </td>
                                 </tr>
@@ -193,13 +178,13 @@
         </div>
     </div>
 
-    <!-- Section 2: My Borrow Requests (ประวัติคำขอยืม) -->
+    <!-- Section 2: My Borrow Requests (ประวัติคำขอยืม - 2-step: คลิกดูรายละเอียดด้านใน) -->
     <div class="card" style="margin-bottom: 16px;">
-        <div class="card-header">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
             <h3 class="card-title">
-                <span>📋</span> สถานะคำขอยืมของฉัน
+                <span>📋</span> สถานะคำขอยืมของฉัน ({{ requests_list|length }} คำขอ)
             </h3>
-            <span class="badge badge-secondary">{{ requests_list|length }} คำขอ</span>
+            <span style="font-size: 0.78rem; color: var(--text-muted);">👆 คลิกที่แถวรายการเพื่อดูรายละเอียดอุปกรณ์และพิมพ์ใบยืม</span>
         </div>
         <div class="card-body" style="padding: 0;">
             {% if requests_list %}
@@ -208,43 +193,34 @@
                         <thead>
                             <tr>
                                 <th>รหัสคำขอ</th>
-                                <th>รายการอุปกรณ์</th>
+                                <th>ผู้ยื่นคำขอ</th>
                                 <th>จำนวน</th>
                                 <th>วันที่ยื่นคำขอ</th>
-                                <th>กำหนดวันคืนที่ขอ</th>
                                 <th>สถานะการพิจารณา</th>
-                                <th>ผู้พิจารณา / หมายเหตุ</th>
                             </tr>
                         </thead>
                         <tbody>
                             {% for req in requests_list %}
-                                <tr>
-                                    <td style="font-family: monospace;">#REQ-{{ req.request_id }}</td>
+                                {% set item_count = req.items|length if req.items else 1 %}
+                                {% set total_qty = req.items|sum(attribute='quantity') if req.items else req.quantity %}
+                                <tr data-req-id="{{ req.request_id }}"
+                                    onclick="openMyRequestDetail(this.dataset.reqId)"
+                                    style="cursor: pointer;"
+                                    title="คลิกเพื่อดูรายละเอียดคำขอ #REQ-{{ req.request_id }}">
+                                    <td style="font-family: monospace; font-weight: 700; color: var(--accent-blue);">#REQ-{{ req.request_id }}</td>
+                                    <td style="font-weight: 600;">{{ user.full_name }}</td>
+                                    <td><strong>{{ item_count }}</strong> รายการ ({{ total_qty }} ชิ้น)</td>
+                                    <td>{{ req.request_date.strftime('%d/%m/%Y') }}</td>
                                     <td>
-                                        <div style="font-weight: 600;">{{ req.equipment.name }}</div>
-                                        <div style="font-size: 0.75rem; color: var(--text-muted);">{{ req.purpose or 'ไม่ได้ระบุเหตุผล' }}</div>
-                                    </td>
-                                    <td>{{ req.quantity }} ชิ้น</td>
-                                    <td>{{ req.request_date.strftime('%d/%m/%Y %H:%M') }}</td>
-                                    <td>{{ req.expected_return_date.strftime('%d/%m/%Y') }}</td>
-                                    <td>
-                                        <span class="badge {{ req.status_badge_class }}">
-                                            {{ req.status_display }}
-                                        </span>
-                                    </td>
-                                    <td>
-                                        {% if req.status == 'approved' %}
-                                            <span style="font-size: 0.8rem; color: var(--success);">
-                                                ✓ อนุมัติโดย {{ req.approver.full_name if req.approver else 'เจ้าหน้าที่' }}
-                                            </span>
-                                        {% elif req.status == 'rejected' %}
-                                            <div style="font-size: 0.8rem; color: var(--danger);">
-                                                ✕ ไม่อนุมัติ: {{ req.rejection_reason or 'ไม่ระบุเหตุผล' }}
-                                            </div>
+                                        {% set st_approved = req.items|selectattr('status', 'equalto', 'approved')|list|length if req.items else 0 %}
+                                        {% set st_rejected = req.items|selectattr('status', 'equalto', 'rejected')|list|length if req.items else 0 %}
+                                        {% set st_pending = req.items|selectattr('status', 'equalto', 'pending')|list|length if req.items else 0 %}
+                                        {% if st_approved > 0 and st_rejected > 0 and st_pending == 0 %}
+                                            <span class="badge badge-info">อนุมัติบางส่วน ({{ st_approved }}/{{ st_approved + st_rejected }})</span>
+                                        {% elif st_pending > 0 and (st_approved > 0 or st_rejected > 0) %}
+                                            <span class="badge badge-warning">รอพิจารณาบางส่วน (เหลือ {{ st_pending }})</span>
                                         {% else %}
-                                            <span style="font-size: 0.8rem; color: var(--warning);">
-                                                ⏳ รอเจ้าหน้าที่พิจารณา
-                                            </span>
+                                            <span class="badge {{ req.status_badge_class }}">{{ req.status_display }}</span>
                                         {% endif %}
                                     </td>
                                 </tr>
@@ -297,48 +273,47 @@
         </div>
     </div>
 
-    <!-- Section 3: History of Completed Returns -->
+    <!-- Section 3: History of Completed Returns (2-step: เหมือนหน้ารายการที่รับคืนล่าสุด) -->
     <div class="card" style="margin-bottom: 16px;">
-        <div class="card-header">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
             <h3 class="card-title">
-                <span>📜</span> ประวัติการคืนอุปกรณ์ที่เสร็จสิ้นแล้ว
+                <span>📜</span> ประวัติการคืนอุปกรณ์ที่เสร็จสิ้นแล้ว ({{ grouped_history_returns|length }} รายการ)
             </h3>
+            <span style="font-size: 0.78rem; color: var(--text-muted);">👆 คลิกที่ชื่อหรือแถวรายการเพื่อดูรายละเอียดและพิมพ์ใบรับคืน / ใบเสร็จค่าปรับ</span>
         </div>
         <div class="card-body" style="padding: 0;">
-            {% if history_borrowings %}
+            {% if grouped_history_returns %}
                 <div class="table-responsive">
                     <table class="table">
                         <thead>
                             <tr>
-                                <th>รหัสยืม</th>
-                                <th>อุปกรณ์</th>
-                                <th>วันที่ยืม</th>
-                                <th>วันที่คืน</th>
-                                <th>สภาพอุปกรณ์ที่คืน</th>
-                                <th>ค่าปรับ / ใบเสร็จ</th>
+                                <th>รหัสคืน</th>
+                                <th>ผู้ยืม</th>
+                                <th>จำนวน</th>
+                                <th>วันที่รับคืน</th>
+                                <th>สถานะ / ค่าปรับ</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {% for bw in history_borrowings %}
-                                <tr>
-                                    <td style="font-family: monospace;">#{{ bw.borrow_id }}</td>
-                                    <td style="font-weight: 600;">{{ bw.equipment.name }} ({{ bw.quantity }} ชิ้น)</td>
-                                    <td>{{ bw.borrow_date.strftime('%d/%m/%Y') }}</td>
-                                    <td>{{ bw.return_record.return_date.strftime('%d/%m/%Y %H:%M') if bw.return_record else '-' }}</td>
+                            {% for rgrp in grouped_history_returns %}
+                                {% set ret_count = rgrp.items|length %}
+                                <tr data-group-id="{{ rgrp.group_id }}"
+                                    onclick="openMyReturnHistoryModal(this.dataset.groupId)"
+                                    style="cursor: pointer;"
+                                    title="คลิกเพื่อดูรายละเอียดและพิมพ์ใบรับคืน / ใบเสร็จค่าปรับ ({{ ret_count }} รายการ)">
+                                    <td style="font-family: monospace; font-weight: 700; color: var(--accent-blue);">#RET-{{ rgrp.primary_return_id }}</td>
+                                    <td style="font-weight: 600;">{{ rgrp.user.full_name }}</td>
+                                    <td><strong>{{ ret_count }}</strong> รายการ ({{ rgrp.total_quantity }} ชิ้น)</td>
+                                    <td>{{ rgrp.return_date.strftime('%d/%m/%Y') }}</td>
                                     <td>
-                                        {% if bw.return_record %}
-                                            <span class="badge badge-secondary">{{ bw.return_record.condition_display }}</span>
+                                        {% if rgrp.total_fine > 0 %}
+                                            <span class="badge {% if rgrp.has_unpaid %}badge-danger{% else %}badge-warning{% endif %}">
+                                                🧾 ค่าปรับ {{ "%.0f"|format(rgrp.total_fine) }} บ.{% if rgrp.has_unpaid %} (ค้างชำระ){% else %} (ชำระแล้ว){% endif %}
+                                            </span>
+                                        {% elif rgrp.has_damage %}
+                                            <span class="badge badge-warning">⚠️ มีรายการชำรุด/สูญหาย</span>
                                         {% else %}
-                                            -
-                                        {% endif %}
-                                    </td>
-                                    <td>
-                                        {% if bw.return_record and bw.return_record.fine %}
-                                            <a href="{{ url_for('fine_receipt', fine_id=bw.return_record.fine.fine_id) }}" class="btn btn-secondary btn-sm">
-                                                🧾 ใบเสร็จ ({{ bw.return_record.fine.total_fine|round(2) }} บ.)
-                                            </a>
-                                        {% else %}
-                                            <span style="color: var(--text-muted); font-size: 0.8rem;">ไม่มีค่าปรับ</span>
+                                            <span class="badge badge-success">✓ คืนครบปกติ</span>
                                         {% endif %}
                                     </td>
                                 </tr>
@@ -354,10 +329,444 @@
         </div>
     </div>
 </div>
+
+<!-- My Active Borrowing Detail Modal (Full-Screen) -->
+<div class="modal-backdrop" id="myActiveBorrowModal">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h2 class="modal-title">📦 รายละเอียดอุปกรณ์ที่กำลังยืม <span id="myActBrwCode" style="font-family: monospace; color: var(--accent-blue);"></span></h2>
+            <button type="button" class="modal-close" onclick="closeModal('myActiveBorrowModal')" aria-label="ปิด">✕</button>
+        </div>
+        <div class="modal-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.15rem; margin-bottom: 1.25rem; font-size: 0.9rem;">
+                <div><strong>ผู้ยืม:</strong> <span id="myActBrwName"></span></div>
+                <div><strong>รหัสประจำตัว:</strong> <span id="myActBrwIdCode"></span></div>
+                <div><strong>วันที่เริ่มยืม:</strong> <span id="myActBrwDate"></span></div>
+                <div><strong>กำหนดส่งคืน:</strong> <span id="myActBrwDueDate"></span></div>
+                <div><strong>สถานะ:</strong> <span id="myActBrwStatus"></span></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3 class="card-title">🛠️ รายการอุปกรณ์ที่กำลังยืม (<span id="myActBrwCount"></span>)</h3></div>
+                <div class="card-body" style="padding: 0;">
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>รหัสยืม</th>
+                                    <th>รหัสอุปกรณ์</th>
+                                    <th>ชื่อวัสดุ / ครุภัณฑ์</th>
+                                    <th>สถานที่จัดเก็บ</th>
+                                    <th>จำนวน</th>
+                                    <th>กำหนดส่งคืน</th>
+                                    <th>สถานะ</th>
+                                </tr>
+                            </thead>
+                            <tbody id="myActBrwItemsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <a id="myActBrwPermitLink" href="#" target="_blank" class="btn btn-primary">🖨️ ดู / พิมพ์ใบยืม</a>
+            <button type="button" class="btn btn-secondary" onclick="closeModal('myActiveBorrowModal')">ปิด</button>
+        </div>
+    </div>
+</div>
+
+<!-- My Return History Detail Modal (Full-Screen: เหมือนหน้ารายการที่รับคืนล่าสุด) -->
+<div class="modal-backdrop" id="myReturnHistoryModal">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h2 class="modal-title">📜 รายละเอียดการคืนอุปกรณ์ <span id="myRetHistCode" style="font-family: monospace; color: var(--accent-blue);"></span></h2>
+            <button type="button" class="modal-close" onclick="closeModal('myReturnHistoryModal')" aria-label="ปิด">✕</button>
+        </div>
+        <div class="modal-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.15rem; margin-bottom: 1.25rem; font-size: 0.9rem;">
+                <div><strong>ผู้ยืม:</strong> <span id="myRetHistName"></span></div>
+                <div><strong>รหัสประจำตัว:</strong> <span id="myRetHistIdCode"></span></div>
+                <div><strong>ประเภทผู้ใช้:</strong> <span id="myRetHistRole"></span></div>
+                <div><strong>สาขา / แผนกวิชา:</strong> <span id="myRetHistDept"></span></div>
+                <div><strong>วันที่รับคืน:</strong> <span id="myRetHistDate"></span></div>
+                <div><strong>เจ้าหน้าที่ผู้ตรวจรับ:</strong> <span id="myRetHistReceiver"></span></div>
+                <div><strong>ยอดค่าปรับรวม:</strong> <span id="myRetHistFineSummary"></span></div>
+            </div>
+            <div class="card">
+                <div class="card-header">
+                    <h3 class="card-title">📦 รายการที่คืนทั้งหมด (<span id="myRetHistCount"></span>)</h3>
+                </div>
+                <div class="card-body" style="padding: 0;">
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>รหัสคืน</th>
+                                    <th>รหัสอุปกรณ์</th>
+                                    <th>ชื่อวัสดุ / ครุภัณฑ์</th>
+                                    <th>จำนวน</th>
+                                    <th>สภาพอุปกรณ์</th>
+                                    <th>คืนช้า</th>
+                                    <th>ค่าปรับ</th>
+                                    <th style="text-align: right;">เอกสารสำหรับพิมพ์</th>
+                                </tr>
+                            </thead>
+                            <tbody id="myRetHistItemsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeModal('myReturnHistoryModal')">ปิด</button>
+        </div>
+    </div>
+</div>
+
+<!-- My Request Detail Modal (Full-Screen) -->
+<div class="modal-backdrop" id="myRequestDetailModal">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h2 class="modal-title">📋 รายละเอียดคำขอยืม <span id="myReqCode" style="font-family: monospace; color: var(--accent-blue);"></span></h2>
+            <button type="button" class="modal-close" onclick="closeModal('myRequestDetailModal')" aria-label="ปิด">✕</button>
+        </div>
+        <div class="modal-body">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.15rem; margin-bottom: 1.25rem; font-size: 0.9rem;">
+                <div><strong>วันที่-เวลายื่น:</strong> <span id="myReqDate"></span></div>
+                <div><strong>กำหนดวันคืนที่ขอ:</strong> <span id="myReqReturnDate"></span></div>
+                <div><strong>สถานะการพิจารณา:</strong> <span id="myReqStatus"></span></div>
+                <div><strong>ผู้พิจารณา / หมายเหตุ:</strong> <span id="myReqOutcome"></span></div>
+            </div>
+            <div class="card" style="margin-bottom: 1.25rem;">
+                <div class="card-header"><h3 class="card-title">📝 วัตถุประสงค์ในการขอยืม</h3></div>
+                <div class="card-body" id="myReqPurpose" style="font-size: 0.92rem; color: var(--text-body);"></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3 class="card-title">🛠️ รายการอุปกรณ์ที่ขอ</h3></div>
+                <div class="card-body" style="padding: 0;">
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead><tr><th>รหัส</th><th>ชื่อวัสดุ / ครุภัณฑ์</th><th>จำนวน</th><th>สถานะการพิจารณา</th></tr></thead>
+                            <tbody id="myReqItemsBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer" id="myRequestModalFooter">
+            <a id="myReqPermitLink" href="#" target="_blank" class="btn btn-primary" style="display: none;">🖨️ ดู / พิมพ์ใบยืม</a>
+            <button type="button" class="btn btn-secondary" onclick="closeModal('myRequestDetailModal')">ปิด</button>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block extra_scripts %}
+<script id="myRequestsDetailJson" type="application/json">
+{
+{% for req in requests_list %}
+    "{{ req.request_id }}": {
+        "request_id": {{ req.request_id }},
+        "request_date": {{ req.request_date.strftime('%d/%m/%Y %H:%M น.')|tojson }},
+        "return_date": {{ req.expected_return_date.strftime('%d/%m/%Y')|tojson }},
+        "purpose": {{ (req.purpose or 'ไม่ได้ระบุเหตุผล')|tojson }},
+        "status": {{ req.status|tojson }},
+        "status_display": {{ req.status_display|tojson }},
+        "status_badge_class": {{ req.status_badge_class|tojson }},
+        "approver": {{ (req.approver.full_name if req.approver else 'เจ้าหน้าที่')|tojson }},
+        "rejection_reason": {{ (req.rejection_reason or 'ไม่ระบุเหตุผล')|tojson }},
+        "permit_url": {{ (url_for('request_borrow_permit', request_id=req.request_id) if req.status != 'rejected' else '')|tojson }},
+        "items": [
+            {% if req.items %}
+                {% for line in req.items %}
+                {
+                    "code": {{ line.equipment.equipment_code|tojson }},
+                    "name": {{ line.equipment.name|tojson }},
+                    "quantity": {{ line.quantity }},
+                    "approved_quantity": {{ (line.approved_quantity if line.approved_quantity is defined else none)|tojson }},
+                    "status": {{ (line.status if line.status is defined else req.status)|tojson }},
+                    "status_display": {{ (line.status_display if line.status_display is defined else req.status_display)|tojson }},
+                    "status_badge_class": {{ (line.status_badge_class if line.status_badge_class is defined else req.status_badge_class)|tojson }},
+                    "rejection_reason": {{ ((line.rejection_reason if line.rejection_reason is defined else '') or '')|tojson }}
+                }{% if not loop.last %},{% endif %}
+                {% endfor %}
+            {% elif req.equipment %}
+                {
+                    "code": {{ req.equipment.equipment_code|tojson }},
+                    "name": {{ req.equipment.name|tojson }},
+                    "quantity": {{ req.quantity }},
+                    "approved_quantity": {{ (req.quantity if req.status == 'approved' else (0 if req.status == 'rejected' else none))|tojson }},
+                    "status": {{ req.status|tojson }},
+                    "status_display": {{ req.status_display|tojson }},
+                    "status_badge_class": {{ req.status_badge_class|tojson }},
+                    "rejection_reason": {{ (req.rejection_reason or '')|tojson }}
+                }
+            {% endif %}
+        ]
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+}
+</script>
+<script id="myActiveBorrowingsJson" type="application/json">
+{
+{% for grp in grouped_active_borrowings %}
+    {{ grp.group_id|tojson }}: {
+        "group_id": {{ grp.group_id|tojson }},
+        "primary_borrow_id": {{ grp.primary_borrow_id }},
+        "user_name": {{ grp.user.full_name|tojson }},
+        "id_code": {{ grp.user.student_or_citizen_id|tojson }},
+        "borrow_date": {{ grp.borrow_date.strftime('%d/%m/%Y %H:%M น.')|tojson }},
+        "due_date": {{ grp.due_date.strftime('%d/%m/%Y')|tojson }},
+        "is_overdue": {{ grp.is_overdue|tojson }},
+        "max_late_days": {{ grp.max_late_days }},
+        "total_quantity": {{ grp.total_quantity }},
+        "permit_url": {{ url_for('borrow_permit', borrow_id=grp.primary_borrow_id)|tojson }},
+        "items": [
+            {% for b in grp.items %}
+            {
+                "borrow_id": {{ b.borrow_id }},
+                "code": {{ b.equipment.equipment_code|tojson }},
+                "name": {{ b.equipment.name|tojson }},
+                "location": {{ (b.equipment.location.location_name if b.equipment.location else '-')|tojson }},
+                "quantity": {{ b.quantity }},
+                "due_date": {{ b.due_date.strftime('%d/%m/%Y')|tojson }},
+                "is_overdue": {{ b.is_overdue|tojson }}
+            }{% if not loop.last %},{% endif %}
+            {% endfor %}
+        ]
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+}
+</script>
+
+<script id="myReturnHistoryJson" type="application/json">
+{
+{% for rgrp in grouped_history_returns %}
+    {{ rgrp.group_id|tojson }}: {
+        "group_id": {{ rgrp.group_id|tojson }},
+        "primary_return_id": {{ rgrp.primary_return_id }},
+        "user_name": {{ rgrp.user.full_name|tojson }},
+        "id_code": {{ rgrp.user.student_or_citizen_id|tojson }},
+        "role_display": {{ rgrp.user.role_display|tojson }},
+        "department": {{ (rgrp.user.department or '-')|tojson }},
+        "return_date": {{ rgrp.return_date.strftime('%d/%m/%Y %H:%M น.')|tojson }},
+        "receivers": {{ rgrp.receiver_names|tojson }},
+        "total_quantity": {{ rgrp.total_quantity }},
+        "total_fine": {{ rgrp.total_fine }},
+        "has_unpaid": {{ rgrp.has_unpaid|tojson }},
+        "items": [
+            {% for ret in rgrp.items %}
+            {
+                "return_id": {{ ret.return_id }},
+                "code": {{ ret.borrowing.equipment.equipment_code|tojson }},
+                "name": {{ ret.borrowing.equipment.name|tojson }},
+                "quantity": {{ ret.borrowing.quantity }},
+                "condition_status": {{ ret.condition_status|tojson }},
+                "condition_display": {{ ret.condition_display|tojson }},
+                "late_days": {{ ret.late_days or 0 }},
+                "return_form_url": {{ url_for('return_form_print', return_id=ret.return_id)|tojson }},
+                "fine": {% if ret.fine %}{
+                    "receipt_number": {{ ret.fine.receipt_number|tojson }},
+                    "total_fine": {{ ret.fine.total_fine }},
+                    "payment_status": {{ ret.fine.payment_status|tojson }},
+                    "receipt_url": {{ url_for('fine_receipt', fine_id=ret.fine.fine_id)|tojson }}
+                }{% else %}null{% endif %}
+            }{% if not loop.last %},{% endif %}
+            {% endfor %}
+        ]
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+}
+</script>
+
 <script>
+    const MY_ACTIVE_BORROWS_MAP = JSON.parse(document.getElementById('myActiveBorrowingsJson').textContent || '{}');
+    const MY_RETURN_HISTORY_MAP = JSON.parse(document.getElementById('myReturnHistoryJson').textContent || '{}');
+    const MY_REQUESTS_MAP = JSON.parse(document.getElementById('myRequestsDetailJson').textContent || '{}');
+
+    function openMyActiveBorrowModal(groupId) {
+        const grp = MY_ACTIVE_BORROWS_MAP[String(groupId)];
+        if (!grp) return;
+
+        document.getElementById('myActBrwCode').textContent = `#BRW-${grp.primary_borrow_id}`;
+        document.getElementById('myActBrwName').textContent = grp.user_name;
+        document.getElementById('myActBrwIdCode').textContent = grp.id_code;
+        document.getElementById('myActBrwDate').textContent = grp.borrow_date;
+        document.getElementById('myActBrwDueDate').textContent = grp.due_date;
+        document.getElementById('myActBrwStatus').innerHTML = grp.is_overdue
+            ? `<span class="badge badge-danger">⚠️ เกินกำหนด (${grp.max_late_days} วัน)</span>`
+            : `<span class="badge badge-primary">กำลังยืมปกติ</span>`;
+        document.getElementById('myActBrwCount').textContent = `${grp.items.length} รายการ • รวม ${grp.total_quantity} ชิ้น`;
+
+        const link = document.getElementById('myActBrwPermitLink');
+        if (link && grp.permit_url) link.href = grp.permit_url;
+
+        const tbody = document.getElementById('myActBrwItemsBody');
+        tbody.replaceChildren();
+        grp.items.forEach(item => {
+            const tr = document.createElement('tr');
+            const c1 = document.createElement('td'); c1.style.fontFamily = 'monospace'; c1.textContent = `#${item.borrow_id}`;
+            const c2 = document.createElement('td'); c2.style.fontFamily = 'monospace'; c2.textContent = item.code;
+            const c3 = document.createElement('td'); c3.style.fontWeight = '600'; c3.textContent = item.name;
+            const c4 = document.createElement('td'); c4.textContent = `📍 ${item.location}`;
+            const c5 = document.createElement('td'); c5.textContent = `${item.quantity} ชิ้น`;
+            const c6 = document.createElement('td'); c6.textContent = item.due_date;
+            const c7 = document.createElement('td');
+            const b = document.createElement('span');
+            b.className = item.is_overdue ? 'badge badge-danger' : 'badge badge-primary';
+            b.textContent = item.is_overdue ? '⚠️ เกินกำหนดคืน' : 'กำลังยืมปกติ';
+            c7.appendChild(b);
+            tr.append(c1, c2, c3, c4, c5, c6, c7);
+            tbody.appendChild(tr);
+        });
+
+        openModal('myActiveBorrowModal');
+    }
+
+    function openMyReturnHistoryModal(groupId) {
+        const grp = MY_RETURN_HISTORY_MAP[String(groupId)];
+        if (!grp) return;
+
+        document.getElementById('myRetHistCode').textContent = `#RET-${grp.primary_return_id}`;
+        document.getElementById('myRetHistName').textContent = grp.user_name;
+        document.getElementById('myRetHistIdCode').textContent = grp.id_code;
+        document.getElementById('myRetHistRole').textContent = grp.role_display;
+        document.getElementById('myRetHistDept').textContent = grp.department;
+        document.getElementById('myRetHistDate').textContent = grp.return_date;
+        document.getElementById('myRetHistReceiver').textContent = grp.receivers;
+        document.getElementById('myRetHistCount').textContent = `${grp.items.length} รายการ • รวม ${grp.total_quantity} ชิ้น`;
+
+        const fineEl = document.getElementById('myRetHistFineSummary');
+        if (grp.total_fine > 0) {
+            fineEl.innerHTML = `<span class="badge ${grp.has_unpaid ? 'badge-danger' : 'badge-warning'}">${Number(grp.total_fine).toFixed(2)} บาท (${grp.has_unpaid ? 'มีรายการค้างชำระ' : 'ชำระแล้ว'})</span>`;
+        } else {
+            fineEl.innerHTML = `<span class="badge badge-success">ไม่มีค่าปรับ</span>`;
+        }
+
+        const tbody = document.getElementById('myRetHistItemsBody');
+        tbody.replaceChildren();
+        grp.items.forEach(item => {
+            const tr = document.createElement('tr');
+
+            const tdId = document.createElement('td');
+            tdId.style.fontFamily = 'monospace';
+            tdId.style.fontWeight = '700';
+            tdId.textContent = `#RET-${item.return_id}`;
+
+            const tdCode = document.createElement('td');
+            tdCode.style.fontFamily = 'monospace';
+            tdCode.textContent = item.code;
+
+            const tdName = document.createElement('td');
+            tdName.style.fontWeight = '600';
+            tdName.textContent = item.name;
+
+            const tdQty = document.createElement('td');
+            tdQty.textContent = `${item.quantity} ชิ้น`;
+
+            const tdCond = document.createElement('td');
+            const condBadge = document.createElement('span');
+            condBadge.className = item.condition_status === 'normal'
+                ? 'badge badge-success'
+                : (item.condition_status === 'damaged' ? 'badge-warning' : 'badge-danger');
+            condBadge.textContent = item.condition_display;
+            tdCond.appendChild(condBadge);
+
+            const tdLate = document.createElement('td');
+            tdLate.textContent = item.late_days > 0 ? `${item.late_days} วัน` : 'ตรงเวลา';
+
+            const tdFine = document.createElement('td');
+            if (item.fine) {
+                const fSpan = document.createElement('span');
+                fSpan.className = item.fine.payment_status === 'paid' ? 'badge badge-secondary' : 'badge badge-danger';
+                fSpan.textContent = `${Number(item.fine.total_fine).toFixed(2)} บ.`;
+                tdFine.appendChild(fSpan);
+            } else {
+                tdFine.textContent = '-';
+            }
+
+            const tdDocs = document.createElement('td');
+            tdDocs.style.textAlign = 'right';
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'display: inline-flex; gap: 0.4rem; align-items: center; flex-wrap: wrap;';
+
+            const printRet = document.createElement('a');
+            printRet.href = item.return_form_url;
+            printRet.target = '_blank';
+            printRet.className = 'btn btn-secondary btn-sm';
+            printRet.textContent = '🖨️ พิมพ์ใบรับคืน';
+            wrap.appendChild(printRet);
+
+            if (item.fine) {
+                const printFine = document.createElement('a');
+                printFine.href = item.fine.receipt_url;
+                printFine.target = '_blank';
+                printFine.className = 'btn btn-primary btn-sm';
+                printFine.textContent = `🧾 ใบเสร็จ (${item.fine.receipt_number})`;
+                wrap.appendChild(printFine);
+            }
+
+            tdDocs.appendChild(wrap);
+            tr.append(tdId, tdCode, tdName, tdQty, tdCond, tdLate, tdFine, tdDocs);
+            tbody.appendChild(tr);
+        });
+
+        openModal('myReturnHistoryModal');
+    }
+
+    function openMyRequestDetail(reqId) {
+        const req = MY_REQUESTS_MAP[String(reqId)];
+        if (!req) return;
+        document.getElementById('myReqCode').textContent = `#REQ-${req.request_id}`;
+        document.getElementById('myReqDate').textContent = req.request_date;
+        document.getElementById('myReqReturnDate').textContent = req.return_date;
+        document.getElementById('myReqPurpose').textContent = req.purpose;
+        document.getElementById('myReqStatus').innerHTML = `<span class="badge ${req.status_badge_class}">${req.status_display}</span>`;
+        if (req.status === 'approved') {
+            document.getElementById('myReqOutcome').textContent = `✓ อนุมัติโดย ${req.approver}`;
+        } else if (req.status === 'rejected') {
+            document.getElementById('myReqOutcome').textContent = `✕ ไม่อนุมัติ: ${req.rejection_reason}`;
+        } else {
+            document.getElementById('myReqOutcome').textContent = '⏳ รอเจ้าหน้าที่พิจารณา';
+        }
+        const tbody = document.getElementById('myReqItemsBody');
+        tbody.replaceChildren();
+        req.items.forEach(item => {
+            const tr = document.createElement('tr');
+            const c1 = document.createElement('td'); c1.style.fontFamily = 'monospace'; c1.textContent = item.code;
+            const c2 = document.createElement('td'); c2.style.fontWeight = '600'; c2.textContent = item.name;
+            const c3 = document.createElement('td');
+            c3.textContent = (item.status === 'approved' && item.approved_quantity && item.approved_quantity < item.quantity)
+                ? `${item.approved_quantity}/${item.quantity} ชิ้น`
+                : `${item.quantity} ชิ้น`;
+            const c4 = document.createElement('td');
+            const b = document.createElement('span');
+            b.className = `badge ${item.status_badge_class || 'badge-warning'}`;
+            b.textContent = item.status_display || 'รออนุมัติ';
+            c4.appendChild(b);
+            if (item.status === 'rejected' && item.rejection_reason) {
+                const rs = document.createElement('span');
+                rs.style.cssText = 'margin-left: 0.45rem; font-size: 0.8rem; color: var(--danger);';
+                rs.textContent = `(${item.rejection_reason})`;
+                c4.appendChild(rs);
+            }
+            tr.append(c1, c2, c3, c4);
+            tbody.appendChild(tr);
+        });
+        const permitLink = document.getElementById('myReqPermitLink');
+        if (permitLink) {
+            if (req.permit_url) {
+                permitLink.href = req.permit_url;
+                permitLink.style.display = 'inline-flex';
+            } else {
+                permitLink.style.display = 'none';
+            }
+        }
+        openModal('myRequestDetailModal');
+    }
+
+    {% if cart_submitted %}
+    localStorage.removeItem(`borrow-request-cart-${document.body.dataset.userId || 'guest'}`);
+    {% endif %}
     document.addEventListener('DOMContentLoaded', () => {
         const tabBtns = document.querySelectorAll('#profileTabs .segmented-btn');
         const tabPanes = document.querySelectorAll('.tab-pane');

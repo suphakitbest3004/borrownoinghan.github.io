@@ -39,10 +39,7 @@
                                 <td style="font-family: monospace; font-weight: 600;">
                                     {{ f.receipt_number }}
                                 </td>
-                                <td>
-                                    <div style="font-weight: 600;">{{ f.return_record.borrowing.user.full_name }}</div>
-                                    <div style="font-size: 0.75rem; color: var(--text-muted);">{{ f.return_record.borrowing.user.student_or_citizen_id }}</div>
-                                </td>
+                                <td style="font-weight: 600;">{{ f.return_record.borrowing.user.full_name }}</td>
                                 <td>{{ f.return_record.borrowing.equipment.name }}</td>
                                 <td>{{ f.late_fine|round(2) }} ฿</td>
                                 <td>{{ f.damage_fine|round(2) }} ฿</td>

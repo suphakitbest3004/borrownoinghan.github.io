@@ -150,7 +150,7 @@
      MODAL: เพิ่มบริษัทคู่ค้าใหม่
      ========================================================================= -->
 <div class="modal-backdrop" id="addSupplierModal">
-    <div class="modal-box" style="max-width: 580px;">
+    <div class="modal-box">
         <div class="modal-header">
             <h3 class="modal-title">
                 <span>🏢</span> เพิ่มข้อมูลบริษัทคู่ค้าใหม่
@@ -202,7 +202,7 @@
      MODAL: แก้ไขข้อมูลบริษัทคู่ค้า
      ========================================================================= -->
 <div class="modal-backdrop" id="editSupplierModal">
-    <div class="modal-box" style="max-width: 580px;">
+    <div class="modal-box">
         <div class="modal-header">
             <h3 class="modal-title">
                 <span>✏️</span> แก้ไขข้อมูลบริษัทคู่ค้า
@@ -254,7 +254,7 @@
      MODAL: ดูและจัดการสินค้าที่บริษัทนี้จำหน่าย
      ========================================================================= -->
 <div class="modal-backdrop" id="productsModal">
-    <div class="modal-box" style="max-width: 720px;">
+    <div class="modal-box">
         <div class="modal-header">
             <div>
                 <h3 class="modal-title" id="productsModalTitle">
@@ -264,7 +264,7 @@
             </div>
             <button type="button" class="modal-close" onclick="closeModal('productsModal')">✕</button>
         </div>
-        <div class="modal-body" style="padding: 1.35rem; max-height: 65vh; overflow-y: auto;">
+        <div class="modal-body">
             <!-- Add new product inline form -->
             <div style="background: var(--bg-subtle); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1rem; margin-bottom: 1.25rem;">
                 <div style="font-weight: 700; font-size: 0.88rem; margin-bottom: 0.65rem; color: var(--text-main);">
@@ -391,8 +391,7 @@ function loadProducts(id) {
                             ${p.product_code || '-'}
                         </td>
                         <td>
-                            <strong style="color: var(--text-main);">${p.product_name}</strong>
-                            ${p.description ? `<div style="font-size: 0.75rem; color: var(--text-muted);">${p.description}</div>` : ''}
+                            <strong class="cell-truncate" style="color: var(--text-main);" title="${p.product_name}">${p.product_name}</strong>
                         </td>
                         <td style="text-align: right; font-family: var(--font-numeric); font-weight: 700; color: var(--primary);">
                             ฿${parseFloat(p.unit_price).toLocaleString('en-US', {minimumFractionDigits: 2})}
